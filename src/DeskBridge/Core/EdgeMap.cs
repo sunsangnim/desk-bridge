@@ -52,21 +52,4 @@ public static class EdgeMap
 
     public static Point Clamp(Rectangle r, Point p) =>
         new(Math.Clamp(p.X, r.Left, r.Right - 1), Math.Clamp(p.Y, r.Top, r.Bottom - 1));
-
-    /// <summary>Sides of a screen that do not lead to another screen.</summary>
-    public static IEnumerable<Side> FreeSides(Rectangle[] screens, Rectangle r)
-    {
-        foreach (var side in Enum.GetValues<Side>())
-        {
-            var mid = new Point(r.Left + r.Width / 2, r.Top + r.Height / 2);
-            var outside = side switch
-            {
-                Side.Left => mid with { X = r.Left - 1 },
-                Side.Right => mid with { X = r.Right },
-                Side.Top => mid with { Y = r.Top - 1 },
-                _ => mid with { Y = r.Bottom },
-            };
-            if (!screens.Any(s => s.Contains(outside))) yield return side;
-        }
-    }
 }

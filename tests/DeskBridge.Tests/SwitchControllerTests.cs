@@ -26,7 +26,7 @@ public class SwitchControllerTests
     public SwitchControllerTests()
     {
         _c = new SwitchController(_platform, _sent.Add);
-        _c.SetLayout([Lower, Upper], Upper, Side.Left);
+        _c.SetLayout([Lower, Upper], new Rectangle(-1920, -1080, 1920, 1080));
         _c.SetConnected(true);
     }
 
@@ -179,13 +179,5 @@ public class SwitchControllerTests
         _platform.Fullscreen = true;
         _c.BlockInFullscreen = false;
         Assert.True(_c.OnMove(new(-3, -500)));
-    }
-
-    [Fact]
-    public void Free_sides_exclude_the_shared_edge()
-    {
-        Rectangle[] all = [Lower, Upper];
-        Assert.Equal([Side.Left, Side.Right, Side.Top], EdgeMap.FreeSides(all, Upper));
-        Assert.Equal([Side.Left, Side.Right, Side.Bottom], EdgeMap.FreeSides(all, Lower));
     }
 }

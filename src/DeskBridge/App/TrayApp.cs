@@ -211,11 +211,24 @@ sealed class PcApp : TrayApp
         _platform.RefreshPin();
         var screens = Screen.AllScreens;
         var bounds = screens.Select(s => s.Bounds).ToArray();
-        var edge = screens.FirstOrDefault(s => s.DeviceName == Settings.EdgeScreen) ?? screens.MinBy(s => s.Bounds.Top)!;
-        _controller.SetLayout(bounds, edge.Bounds, Settings.Side);
+        // The laptop's own resolution does not matter here: heights are passed on as ratios.
+        var size = Screen.PrimaryScreen!.Bounds.Size;
+        Point at;
+        if (Settings is { LaptopX: { } x, LaptopY: { } y })
+        {
+            at = new(x, y);
+        }
+        else
+        {
+            var edge = (screens.FirstOrDefault(s => s.DeviceName == Settings.EdgeScreen) ?? screens.MinBy(s => s.Bounds.Top)!).Bounds;
+            at = Placement.Beside(edge, Settings.Side, size);
+        }
+        // Not saved, so unplugging a monitor for a while does not lose the chosen place.
+        var laptop = Placement.Snap(bounds, new Rectangle(at, size), 0);
+        _controller.SetLayout(bounds, laptop);
         _controller.PointerSpeed = Settings.PointerSpeed / 100.0;
         _controller.BlockInFullscreen = Settings.BlockInFullscreen;
-        if (_settingsForm is { IsDisposed: false }) _settingsForm.ShowLayout(screens, Array.IndexOf(screens, edge));
+        if (_settingsForm is { IsDisposed: false }) _settingsForm.ShowLayout(bounds, Array.FindIndex(screens, s => s.Primary), laptop);
     }
 
     protected override void ExitThreadCore()

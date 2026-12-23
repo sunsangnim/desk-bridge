@@ -24,8 +24,8 @@ public sealed class SwitchController(IHostPlatform platform, Action<Message> sen
     // Everything physically held, and whether its press went to the laptop. The release must go to the same place.
     readonly Dictionary<int, bool> _owners = [];
     Rectangle[] _screens = [];
-    Rectangle _edgeScreen;
-    Side _side;
+    Rectangle _laptop; // where the laptop sits, in the PC's desktop coordinates
+    Side _side;        // the laptop's side the cursor went in through
     bool _connected, _remote;
     int _session;
     float _lastRatio = 0.5f;
@@ -40,12 +40,12 @@ public sealed class SwitchController(IHostPlatform platform, Action<Message> sen
 
     public bool IsRemote { get { lock (_lock) return _remote; } }
 
-    public void SetLayout(Rectangle[] screens, Rectangle edgeScreen, Side side)
+    public void SetLayout(Rectangle[] screens, Rectangle laptop)
     {
         lock (_lock)
         {
             ReturnLocal(_lastRatio, notifyPeer: true);
-            (_screens, _edgeScreen, _side) = (screens, edgeScreen, side);
+            (_screens, _laptop) = (screens, laptop);
         }
     }
 
@@ -99,14 +99,17 @@ public sealed class SwitchController(IHostPlatform platform, Action<Message> sen
                 if (DistanceSquared(p, platform.PinPoint) < DistanceSquared(p, restored)) return true;
             }
 
-            if (!_connected || !EdgeMap.IsBeyond(_edgeScreen, _side, p) || _screens.Any(s => s.Contains(p))) return false;
+            if (!_connected || !_laptop.Contains(p) || _screens.Any(s => s.Contains(p))) return false;
             if (_owners.Any(o => o.Key >= ButtonKey) || (BlockInFullscreen && platform.IsFullscreenAppActive())) return false;
 
+            if (Placement.EntrySide(_screens, _laptop, p) is not { } side) return false;
+
             _remote = true;
+            _side = side;
             (_carryX, _carryY) = (0, 0);
-            _lastRatio = EdgeMap.Ratio(_edgeScreen, _side, p);
+            _lastRatio = EdgeMap.Ratio(_laptop, _side, p);
             platform.PinCursor();
-            send(new Enter(++_session, EdgeMap.Opposite(_side), _lastRatio));
+            send(new Enter(++_session, _side, _lastRatio));
             RemoteChanged?.Invoke(true);
             return true;
         }
@@ -168,7 +171,7 @@ public sealed class SwitchController(IHostPlatform platform, Action<Message> sen
         if (!_remote) return;
         _remote = false;
         if (notifyPeer) send(new ReleaseAll());
-        var p = EdgeMap.PointAt(_edgeScreen, _side, ratio);
+        var p = Placement.ReturnPoint(_screens, _laptop, _side, ratio);
         platform.RestoreCursor(p);
         _restoredTo = p;
         RemoteChanged?.Invoke(false);

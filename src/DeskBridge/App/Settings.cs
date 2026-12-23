@@ -17,7 +17,10 @@ public sealed class Settings
     public string? PeerName { get; set; }
     /// <summary>What the user typed when pairing. The peer's name is the fallback when the address changes.</summary>
     public string? PeerAddress { get; set; }
-    /// <summary>Screen whose edge leads to the laptop. Null means the topmost one.</summary>
+    /// <summary>The laptop's top left corner in the PC's desktop coordinates. Null until placed.</summary>
+    public int? LaptopX { get; set; }
+    public int? LaptopY { get; set; }
+    /// <summary>With Side, the placement saved by versions before 0.3. Only used to work out the first position.</summary>
     public string? EdgeScreen { get; set; }
     [JsonConverter(typeof(JsonStringEnumConverter<Side>))]
     public Side Side { get; set; } = Side.Left;
