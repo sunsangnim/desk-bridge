@@ -161,7 +161,10 @@ abstract class TrayApp : ApplicationContext
     /// <summary>Update the open window, if any. Runs on the UI thread.</summary>
     protected virtual void StatusChanged() { }
 
-    protected void Notify(string text) => _tray.ShowBalloonTip(5000, "Desk Bridge", text, ToolTipIcon.Info);
+    protected void Notify(string text)
+    {
+        if (!Program.Testing) _tray.ShowBalloonTip(5000, "Desk Bridge", text, ToolTipIcon.Info); // tests run on a desktop in use
+    }
 
     protected static bool AutoStart
     {
