@@ -1,0 +1,86 @@
+namespace DeskBridge.Core;
+
+public enum ClipKind : byte { Text = 1, Image = 2 }
+
+public abstract record Message
+{
+    public byte[] Encode()
+    {
+        using var ms = new MemoryStream();
+        using var w = new BinaryWriter(ms);
+        switch (this)
+        {
+            case Heartbeat: w.Write((byte)1); break;
+            case Hello m: w.Write((byte)2); w.Write(m.Pairing); break;
+            case Welcome: w.Write((byte)3); break;
+            case Enter m: w.Write((byte)4); w.Write(m.Session); w.Write((byte)m.Side); w.Write(m.Ratio); break;
+            case Leave m: w.Write((byte)5); w.Write(m.Session); w.Write(m.Ratio); break;
+            case MouseMove m: w.Write((byte)6); w.Write(m.Dx); w.Write(m.Dy); break;
+            case MouseButton m: w.Write((byte)7); w.Write(m.Button); w.Write(m.Down); break;
+            case MouseWheel m: w.Write((byte)8); w.Write(m.Delta); w.Write(m.Horizontal); break;
+            case KeyInput m: w.Write((byte)9); w.Write(m.Vk); w.Write(m.Scan); w.Write(m.Extended); w.Write(m.Down); break;
+            case ReleaseAll: w.Write((byte)10); break;
+            case ClipChunk m:
+                w.Write((byte)11); w.Write((byte)m.Kind); w.Write(m.Id); w.Write(m.Total); w.Write(m.Offset);
+                w.Write(m.Data.Length); w.Write(m.Data);
+                break;
+            case PairProof m: w.Write((byte)12); w.Write(m.Proof.Length); w.Write(m.Proof); w.Write(m.Name); break;
+            default: throw new InvalidOperationException(GetType().Name);
+        }
+        w.Flush();
+        return ms.ToArray();
+    }
+
+    /// <exception cref="InvalidDataException">The data is not a complete, known message.</exception>
+    public static Message Decode(ReadOnlySpan<byte> data)
+    {
+        using var r = new BinaryReader(new MemoryStream(data.ToArray()));
+        try
+        {
+            return r.ReadByte() switch
+            {
+                1 => new Heartbeat(),
+                2 => new Hello(r.ReadBoolean()),
+                3 => new Welcome(),
+                4 => new Enter(r.ReadInt32(), (Side)r.ReadByte(), r.ReadSingle()),
+                5 => new Leave(r.ReadInt32(), r.ReadSingle()),
+                6 => new MouseMove(r.ReadInt32(), r.ReadInt32()),
+                7 => new MouseButton(r.ReadByte(), r.ReadBoolean()),
+                8 => new MouseWheel(r.ReadInt32(), r.ReadBoolean()),
+                9 => new KeyInput(r.ReadUInt16(), r.ReadUInt16(), r.ReadBoolean(), r.ReadBoolean()),
+                10 => new ReleaseAll(),
+                11 => new ClipChunk((ClipKind)r.ReadByte(), r.ReadInt32(), r.ReadInt32(), r.ReadInt32(), ReadBytes(r)),
+                12 => new PairProof(ReadBytes(r), r.ReadString()),
+                var type => throw new InvalidDataException($"Unknown message type {type}"),
+            };
+        }
+        catch (Exception e) when (e is EndOfStreamException or FormatException or ArgumentException)
+        {
+            throw new InvalidDataException("Malformed message", e);
+        }
+    }
+
+    static byte[] ReadBytes(BinaryReader r)
+    {
+        int length = r.ReadInt32();
+        if (length < 0 || length > r.BaseStream.Length - r.BaseStream.Position) throw new EndOfStreamException();
+        return r.ReadBytes(length);
+    }
+}
+
+public sealed record Heartbeat : Message;
+public sealed record Hello(bool Pairing) : Message;
+public sealed record Welcome : Message;
+/// <summary>PC to laptop: input now goes to the laptop, starting from the given side.</summary>
+public sealed record Enter(int Session, Side Side, float Ratio) : Message;
+/// <summary>Laptop to PC: the cursor went back over the edge.</summary>
+public sealed record Leave(int Session, float Ratio) : Message;
+public sealed record MouseMove(int Dx, int Dy) : Message;
+/// <param name="Button">1 left, 2 right, 3 middle, 4 and 5 side buttons.</param>
+public sealed record MouseButton(byte Button, bool Down) : Message;
+public sealed record MouseWheel(int Delta, bool Horizontal) : Message;
+public sealed record KeyInput(ushort Vk, ushort Scan, bool Extended, bool Down) : Message;
+/// <summary>PC to laptop: the session ended, let go of everything.</summary>
+public sealed record ReleaseAll : Message;
+public sealed record ClipChunk(ClipKind Kind, int Id, int Total, int Offset, byte[] Data) : Message;
+public sealed record PairProof(byte[] Proof, string Name) : Message;

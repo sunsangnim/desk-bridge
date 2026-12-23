@@ -1,0 +1,172 @@
+namespace DeskBridge.Core;
+
+public interface IHostPlatform
+{
+    /// <summary>Where the cursor is parked while the laptop is being controlled. Movement is measured from here.</summary>
+    Point PinPoint { get; }
+    void PinCursor();
+    void RestoreCursor(Point p);
+    bool IsFullscreenAppActive();
+    void LockWorkstation();
+}
+
+/// <summary>
+/// Decides, on the PC, whether each input belongs to the PC or the laptop.
+/// The On* input methods return true when the PC must not see the event.
+/// Called from the hook thread and the network thread.
+/// </summary>
+public sealed class SwitchController(IHostPlatform platform, Action<Message> send)
+{
+    const ushort VkHome = 0x24, VkL = 0x4C;
+    const int ButtonKey = 0x10000; // keeps mouse buttons apart from virtual key codes in _owners
+
+    readonly object _lock = new();
+    // Everything physically held, and whether its press went to the laptop. The release must go to the same place.
+    readonly Dictionary<int, bool> _owners = [];
+    Rectangle[] _screens = [];
+    Rectangle _edgeScreen;
+    Side _side;
+    bool _connected, _remote;
+    int _session;
+    float _lastRatio = 0.5f;
+    Point? _restoredTo;
+
+    public event Action<bool>? RemoteChanged;
+
+    public bool IsRemote { get { lock (_lock) return _remote; } }
+
+    public void SetLayout(Rectangle[] screens, Rectangle edgeScreen, Side side)
+    {
+        lock (_lock)
+        {
+            ReturnLocal(_lastRatio, notifyPeer: true);
+            (_screens, _edgeScreen, _side) = (screens, edgeScreen, side);
+        }
+    }
+
+    public void SetConnected(bool connected)
+    {
+        lock (_lock)
+        {
+            if (!connected) ReturnLocal(_lastRatio, notifyPeer: false);
+            _connected = connected;
+        }
+    }
+
+    public void ForceLocal()
+    {
+        lock (_lock) ReturnLocal(_lastRatio, notifyPeer: true);
+    }
+
+    /// <summary>Forget held keys. Used after the lock screen, where releases are not seen.</summary>
+    public void ForgetHeldKeys()
+    {
+        lock (_lock) _owners.Clear();
+    }
+
+    public void OnPeerLeave(int session, float ratio)
+    {
+        lock (_lock)
+        {
+            if (session == _session) ReturnLocal(ratio, notifyPeer: false);
+        }
+    }
+
+    public bool OnMove(Point p)
+    {
+        lock (_lock)
+        {
+            if (_remote)
+            {
+                var pin = platform.PinPoint;
+                if (p != pin) send(new MouseMove(p.X - pin.X, p.Y - pin.Y));
+                return true;
+            }
+
+            // One move may still have been measured from the pin point; letting it through would throw the cursor back there.
+            if (_restoredTo is { } restored)
+            {
+                _restoredTo = null;
+                if (DistanceSquared(p, platform.PinPoint) < DistanceSquared(p, restored)) return true;
+            }
+
+            if (!_connected || !EdgeMap.IsBeyond(_edgeScreen, _side, p) || _screens.Any(s => s.Contains(p))) return false;
+            if (_owners.Any(o => o.Key >= ButtonKey) || platform.IsFullscreenAppActive()) return false;
+
+            _remote = true;
+            _lastRatio = EdgeMap.Ratio(_edgeScreen, _side, p);
+            platform.PinCursor();
+            send(new Enter(++_session, EdgeMap.Opposite(_side), _lastRatio));
+            RemoteChanged?.Invoke(true);
+            return true;
+        }
+    }
+
+    public bool OnButton(byte button, bool down)
+    {
+        lock (_lock) return Route(ButtonKey + button, down, new MouseButton(button, down));
+    }
+
+    public bool OnWheel(int delta, bool horizontal)
+    {
+        lock (_lock)
+        {
+            if (_remote) send(new MouseWheel(delta, horizontal));
+            return _remote;
+        }
+    }
+
+    public bool OnKey(ushort vk, ushort scan, bool extended, bool down)
+    {
+        lock (_lock)
+        {
+            if (_remote && down)
+            {
+                bool escape = vk == VkHome && IsHeld(0xA2, 0xA3, 0x11) && IsHeld(0xA4, 0xA5, 0x12);
+                bool lockPc = vk == VkL && IsHeld(0x5B, 0x5C);
+                if (escape || lockPc)
+                {
+                    _owners[vk] = true;
+                    ReturnLocal(_lastRatio, notifyPeer: true);
+                    if (lockPc) platform.LockWorkstation();
+                    return true;
+                }
+            }
+            return Route(vk, down, new KeyInput(vk, scan, extended, down));
+        }
+    }
+
+    bool IsHeld(params int[] keys) => keys.Any(_owners.ContainsKey);
+
+    bool Route(int key, bool down, Message message)
+    {
+        bool toLaptop;
+        if (down)
+        {
+            if (!_owners.TryGetValue(key, out toLaptop)) _owners[key] = toLaptop = _remote;
+        }
+        else if (!_owners.Remove(key, out toLaptop))
+        {
+            return false; // pressed before we were watching, so the PC has it
+        }
+        if (toLaptop && _remote) send(message);
+        return toLaptop;
+    }
+
+    void ReturnLocal(float ratio, bool notifyPeer)
+    {
+        if (!_remote) return;
+        _remote = false;
+        if (notifyPeer) send(new ReleaseAll());
+        var p = EdgeMap.PointAt(_edgeScreen, _side, ratio);
+        platform.RestoreCursor(p);
+        _restoredTo = p;
+        RemoteChanged?.Invoke(false);
+    }
+
+    static long DistanceSquared(Point a, Point b)
+    {
+        long dx = a.X - b.X, dy = a.Y - b.Y;
+        return dx * dx + dy * dy;
+    }
+}
