@@ -19,13 +19,13 @@ public class SettingsFormTests
         {
             try
             {
-                using var form = new SettingsForm(settings, false, _ => { }, () => applied++)
+                using var form = new SettingsForm(settings, false, _ => { }, () => applied++, () => { })
                 {
                     StartPosition = FormStartPosition.Manual, Location = new(-20000, -20000), ShowInTaskbar = false,
                 };
                 form.ShowLayout([new(0, 0, 1920, 1080), new(0, -1080, 1920, 1080)], 0, new(1920, -1080, 1920, 1080));
                 form.Show();
-                var picker = form.Controls[0].Controls.OfType<LayoutPicker>().Single();
+                var picker = form.Controls[0].Controls.OfType<Card>().SelectMany(c => c.Controls.OfType<LayoutPicker>()).Single();
                 void Mouse(uint msg, nint buttons, Point world)
                 {
                     var p = Point.Round(picker.ToView(world));

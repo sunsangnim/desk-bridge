@@ -1,50 +1,46 @@
 namespace DeskBridge.App;
 
-/// <summary>The PC's settings. Every change applies at once.</summary>
+/// <summary>The PC's main window. Every change applies at once.</summary>
 public sealed class SettingsForm : StackForm
 {
+    readonly StatusHeader _header;
     readonly LayoutPicker _picker;
 
-    public SettingsForm(Settings settings, bool autoStart, Action<bool> setAutoStart, Action apply) : base("Desk Bridge 설정")
+    public SettingsForm(Settings settings, bool autoStart, Action<bool> setAutoStart, Action apply, Action pair) : base("Desk Bridge")
     {
-        AddText("노트북 위치", bold: true);
-        AddText("노트북을 끌어서 실제 놓인 자리에 맞추세요. 초록색 선이 있는 화면 끝으로 마우스를 밀면 넘어가요.");
-        _picker = Add(new LayoutPicker { Size = new Size(420, 320) });
+        _header = AddHeader();
+
+        var place = AddCard("노트북 위치");
+        AddText("끌어서 실제 놓인 자리에 맞추세요. 주황색 선으로 넘어가요.", place, muted: true);
+        _picker = Add(new LayoutPicker(Theme) { Size = new Size(CardWidth, 260) }, place);
         _picker.Moved += laptop =>
         {
             (settings.LaptopX, settings.LaptopY) = (laptop.X, laptop.Y);
             apply();
         };
 
-        AddText("노트북 마우스 속도", bold: true);
-        var value = AddText($"{settings.PointerSpeed}%");
-        var speed = Add(new TrackBar
+        var behavior = AddCard();
+        var speed = Add(new SliderRow(Theme, "노트북 마우스 속도", settings.PointerSpeed), behavior);
+        speed.ValueChanged += value =>
         {
-            Minimum = 5, Maximum = 20, TickFrequency = 5, LargeChange = 1, Width = 420,
-            Value = Math.Clamp(settings.PointerSpeed / 10, 5, 20), AccessibleName = "노트북 마우스 속도",
-        });
-        speed.ValueChanged += (_, _) =>
-        {
-            settings.PointerSpeed = speed.Value * 10;
-            value.Text = $"{settings.PointerSpeed}%";
+            settings.PointerSpeed = value;
             apply();
         };
-
-        AddText("동작", bold: true);
-        AddCheck("컴퓨터에서 전체 화면 앱을 쓸 때는 넘어가지 않기", settings.BlockInFullscreen, on =>
+        AddToggle(behavior, "전체 화면일 때 넘어가지 않기", "게임이나 영상을 볼 때 실수로 넘어가는 걸 막아요", settings.BlockInFullscreen, on =>
         {
             settings.BlockInFullscreen = on;
             apply();
         });
-        AddCheck("윈도우 시작할 때 자동 실행", autoStart, setAutoStart);
-        AddText("바꾸면 바로 적용돼요.");
-    }
+        AddToggle(behavior, "윈도우 시작할 때 자동 실행", "노트북이 켜지면 알아서 연결돼요", autoStart, setAutoStart);
 
-    void AddCheck(string text, bool on, Action<bool> changed)
-    {
-        var box = Add(new CheckBox { Text = text, Checked = on, AutoSize = true });
-        box.CheckedChanged += (_, _) => changed(box.Checked);
+        AddButton(null, "다른 노트북 등록", pair);
+        AddText("Ctrl+Alt+Home을 누르면 언제든 컴퓨터로 돌아와요.", muted: true);
+        Finish();
     }
 
     public void ShowLayout(Rectangle[] screens, int primary, Rectangle laptop) => _picker.SetLayout(screens, primary, laptop);
+
+    public void SetStatus(bool connected, bool remote, string? peer) => _header.Set(
+        !connected ? "연결 안 됨" : remote ? "노트북 조작 중" : "연결됨",
+        connected ? peer ?? "노트북" : peer is null ? "아직 등록된 노트북이 없어요" : $"{peer}이(가) 켜지면 자동으로 연결돼요", connected);
 }

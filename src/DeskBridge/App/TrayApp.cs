@@ -33,6 +33,8 @@ abstract class TrayApp : ApplicationContext
         (Settings, Identity) = (settings, identity);
         _ = Ui.Handle;
         _clipboard = new ClipboardSync((kind, data) => Current?.SendClip(kind, data), Notify);
+        Menu.Renderer = new ThemedMenuRenderer(Theme.Current);
+        Menu.Opening += (_, _) => Menu.Renderer = new ThemedMenuRenderer(Theme.Current);
         Menu.Items.Add(_status);
         Menu.Items.Add(new ToolStripSeparator());
         _tray = new NotifyIcon { ContextMenuStrip = Menu, Visible = true };
@@ -79,7 +81,11 @@ abstract class TrayApp : ApplicationContext
         _status.Text = text;
         _tray.Text = $"Desk Bridge - {text}";
         _tray.Icon = connected ? _on : _off;
+        StatusChanged();
     }
+
+    /// <summary>Update the open window, if any. Runs on the UI thread.</summary>
+    protected virtual void StatusChanged() { }
 
     protected void Notify(string text) => _tray.ShowBalloonTip(5000, "Desk Bridge", text, ToolTipIcon.Info);
 
@@ -146,7 +152,7 @@ sealed class PcApp : TrayApp
         SystemEvents.DisplaySettingsChanged += OnDisplayChanged;
         SystemEvents.SessionSwitch += OnSessionSwitch;
 
-        Menu.Items.Add("설정...", null, (_, _) => ShowSettings());
+        Menu.Items.Add("열기", null, (_, _) => ShowSettings());
         Menu.Items.Add("노트북 등록...", null, (_, _) => ShowPairing());
         AddCommonMenu();
 
@@ -196,10 +202,16 @@ sealed class PcApp : TrayApp
         {
             Settings.Save();
             ApplyLayout();
-        });
+        }, ShowPairing);
         ApplyLayout();
+        StatusChanged();
         _settingsForm.Show();
         _settingsForm.Activate();
+    }
+
+    protected override void StatusChanged()
+    {
+        if (_settingsForm is { IsDisposed: false }) _settingsForm.SetStatus(Current is not null, _controller.IsRemote, Settings.PeerFingerprint is null ? null : Settings.PeerName);
     }
 
     void OnDisplayChanged(object? sender, EventArgs e) => Ui.BeginInvoke(ApplyLayout);
@@ -251,10 +263,12 @@ sealed class LaptopApp : TrayApp
     readonly HostLink _link;
     readonly InputReceiver _receiver;
     ShowCodeForm? _form;
+    LaptopForm? _window;
 
     public LaptopApp(Settings settings, X509Certificate2 identity) : base(settings, identity)
     {
-        Menu.Items.Add("등록 코드 보기...", null, (_, _) => ShowPairing());
+        Menu.Items.Add("열기", null, (_, _) => ShowWindow());
+        Menu.Items.Add("컴퓨터 등록...", null, (_, _) => ShowPairing());
         AddCommonMenu();
         AllowThroughFirewall(); // before listening, or Windows shows its own, more confusing prompt
 
@@ -281,7 +295,21 @@ sealed class LaptopApp : TrayApp
         if (settings.PeerFingerprint is null) ShowPairing();
     }
 
-    protected override void OnTrayDoubleClick() => ShowPairing();
+    protected override void OnTrayDoubleClick() => ShowWindow();
+
+    void ShowWindow()
+    {
+        if (_window is { IsDisposed: false }) { _window.Activate(); return; }
+        _window = new LaptopForm(AutoStart, on => AutoStart = on, ShowPairing);
+        StatusChanged();
+        _window.Show();
+        _window.Activate();
+    }
+
+    protected override void StatusChanged()
+    {
+        if (_window is { IsDisposed: false }) _window.SetStatus(Current is not null, Settings.PeerFingerprint is not null);
+    }
 
     void OnPaired(string fingerprint)
     {
@@ -294,8 +322,12 @@ sealed class LaptopApp : TrayApp
     void ShowPairing()
     {
         _form?.Close();
-        _link.Pairing = new PairingSession(TimeProvider.System);
-        _form = new ShowCodeForm(_link.Pairing.Code, ShowCodeForm.LocalAddress());
+        _form = new ShowCodeForm(() =>
+        {
+            var pairing = new PairingSession(TimeProvider.System);
+            _link.Pairing = pairing;
+            return pairing.Code;
+        }, ShowCodeForm.LocalAddress());
         _form.FormClosed += (_, _) => _link.Pairing = null;
         _form.Show();
     }

@@ -6,8 +6,7 @@ namespace DeskBridge.App;
 /// <summary>A small map of the PC's monitors with a laptop to drag around them.</summary>
 public sealed class LayoutPicker : Control
 {
-    static readonly Color Accent = Color.FromArgb(0, 150, 90);
-
+    readonly Theme _theme;
     Rectangle[] _screens = [];
     Rectangle _laptop, _dragged;
     int _primary;
@@ -16,10 +15,14 @@ public sealed class LayoutPicker : Control
     /// <summary>The laptop was dropped. Carries its snapped place.</summary>
     public event Action<Rectangle>? Moved;
 
-    public LayoutPicker()
+    public LayoutPicker(Theme theme)
     {
+        _theme = theme;
+        SetStyle(ControlStyles.Selectable, true);
+        TabStop = true;
         DoubleBuffered = true;
         ResizeRedraw = true;
+        AccessibleDescription = "화살표 키로 옮길 수 있어요";
         AccessibleName = "노트북 위치";
     }
 
@@ -82,6 +85,7 @@ public sealed class LayoutPicker : Control
     protected override void OnMouseDown(MouseEventArgs e)
     {
         base.OnMouseDown(e);
+        Focus();
         if (e.Button == MouseButtons.Left) BeginDrag(e.Location);
     }
 
@@ -106,29 +110,67 @@ public sealed class LayoutPicker : Control
         Invalidate();
     }
 
+    protected override bool IsInputKey(Keys key) => key is Keys.Left or Keys.Right or Keys.Up or Keys.Down || base.IsInputKey(key);
+
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        base.OnKeyDown(e);
+        var step = e.KeyCode switch
+        {
+            Keys.Left => new Size(-40, 0),
+            Keys.Right => new Size(40, 0),
+            Keys.Up => new Size(0, -40),
+            Keys.Down => new Size(0, 40),
+            _ => Size.Empty,
+        };
+        if (step != Size.Empty) Nudge(step);
+    }
+
+    /// <summary>Slides along the edge, or jumps to the next free edge when the way is blocked.</summary>
+    public void Nudge(Size step)
+    {
+        if (_screens.Length == 0 || _grab is not null) return;
+        var wanted = _laptop;
+        for (int i = 0; i < 300; i++)
+        {
+            wanted.Offset(step.Width, step.Height);
+            var to = Placement.Snap(_screens, wanted, 0);
+            if ((to.X - _laptop.X) * step.Width + (to.Y - _laptop.Y) * step.Height <= 0) continue;
+            _laptop = to;
+            Invalidate();
+            Moved?.Invoke(to);
+            return;
+        }
+    }
+
+    protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); Invalidate(); }
+    protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); Invalidate(); }
+
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = e.Graphics;
-        g.SmoothingMode = SmoothingMode.AntiAlias;
-        using (var border = new Pen(Color.LightGray)) g.DrawRectangle(border, 0, 0, Width - 1, Height - 1);
+        g.Clear(_theme.Card);
+        bool focus = Focused && ShowFocusCues;
+        Draw.Fill(g, new RectangleF(1, 1, Width - 2.5f, Height - 2.5f), LogicalToDeviceUnits(6), _theme.Inset, focus ? _theme.Text : _theme.Border);
         if (_screens.Length == 0) return;
 
-        for (int i = 0; i < _screens.Length; i++) Box(g, _screens[i], Color.FromArgb(60, 66, 74), i == _primary ? "주 모니터" : "모니터");
+        for (int i = 0; i < _screens.Length; i++)
+            Box(g, _screens[i], _theme.Screen, _theme.OnScreen, i == _primary ? "주 모니터" : "모니터", $"{_screens[i].Width} × {_screens[i].Height}");
 
         var place = _grab is null ? _laptop : Snapped();
         if (_grab is null)
         {
-            Box(g, _laptop, Accent, "노트북");
+            Box(g, _laptop, _theme.Accent, _theme.OnAccent, "노트북");
         }
         else
         {
-            var target = RectangleF.Inflate(ToView(place), -1, -1);
-            using var dashed = new Pen(Accent, 1.5f) { DashStyle = DashStyle.Dash };
-            g.DrawRectangle(dashed, target.X, target.Y, target.Width, target.Height);
-            Box(g, _dragged, Color.FromArgb(170, Accent), "노트북");
+            using var path = Draw.Round(RectangleF.Inflate(ToView(place), -2, -2), LogicalToDeviceUnits(4));
+            using var dashed = new Pen(_theme.Accent, 1.5f) { DashStyle = DashStyle.Dash };
+            g.DrawPath(dashed, path);
+            Box(g, _dragged, Color.FromArgb(190, _theme.Accent), _theme.OnAccent, "노트북");
         }
 
-        using var edge = new Pen(Color.FromArgb(0, 220, 130), 4);
+        using var edge = new Pen(Color.FromArgb(245, 158, 11), LogicalToDeviceUnits(4)) { StartCap = LineCap.Round, EndCap = LineCap.Round };
         foreach (var t in Placement.Touching(_screens, place))
         {
             var (from, to) = t.Side switch
@@ -142,11 +184,20 @@ public sealed class LayoutPicker : Control
         }
     }
 
-    void Box(Graphics g, Rectangle world, Color color, string text)
+    void Box(Graphics g, Rectangle world, Color fill, Color ink, string text, string? detail = null)
     {
-        var r = RectangleF.Inflate(ToView(world), -1, -1);
-        using var fill = new SolidBrush(color);
-        g.FillRectangle(fill, r);
-        TextRenderer.DrawText(g, text, Font, Rectangle.Round(r), Color.White, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+        var r = RectangleF.Inflate(ToView(world), -1.5f, -1.5f);
+        Draw.Fill(g, r, LogicalToDeviceUnits(4), fill);
+        using var small = new Font(Font.FontFamily, 8);
+        int line = Font.Height;
+        var middle = Rectangle.Round(r);
+        const TextFormatFlags flags = TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix;
+        if (detail is null || r.Height < line * 2.2f)
+        {
+            TextRenderer.DrawText(g, text, Font, middle, ink, flags);
+            return;
+        }
+        TextRenderer.DrawText(g, text, Font, middle with { Y = middle.Y - line / 2 }, ink, flags);
+        TextRenderer.DrawText(g, detail, small, middle with { Y = middle.Y + line / 2 }, Theme.Mix(_theme.Screen, ink, 0.75f), flags);
     }
 }

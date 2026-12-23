@@ -82,9 +82,24 @@ public class PlacementTests
     }
 
     [Fact]
+    public void Arrow_keys_slide_along_an_edge_and_jump_across()
+    {
+        using var picker = new LayoutPicker(Theme.Light) { Size = new Size(420, 320) };
+        picker.SetLayout(Screens, 0, Laptop(1920, -1080));
+        Rectangle moved = default;
+        picker.Moved += r => moved = r;
+        picker.Nudge(new Size(0, 40));
+        Assert.Equal(Laptop(1920, -1040), moved);
+        picker.Nudge(new Size(-40, 0));
+        Assert.True(moved.X < 1920);
+        for (int i = 0; i < 200 && moved.X > -1920; i++) picker.Nudge(new Size(-40, 0));
+        Assert.Equal(-1920, moved.X);
+    }
+
+    [Fact]
     public void Dragging_in_the_picker_reports_the_snapped_place()
     {
-        using var picker = new LayoutPicker { Size = new Size(420, 320) };
+        using var picker = new LayoutPicker(Theme.Light) { Size = new Size(420, 320) };
         picker.SetLayout(Screens, 0, Laptop(1920, -1080));
         Rectangle? moved = null;
         picker.Moved += r => moved = r;

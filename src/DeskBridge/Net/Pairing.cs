@@ -22,6 +22,8 @@ public static class Pairing
 /// <summary>One offer to pair, shown on the laptop. 80 random bits, valid for 5 minutes, 5 attempts and one use.</summary>
 public sealed class PairingSession
 {
+    public static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(5);
+
     readonly object _lock = new();
     readonly TimeProvider _time;
     readonly DateTimeOffset _expires;
@@ -32,7 +34,7 @@ public sealed class PairingSession
     public PairingSession(TimeProvider time)
     {
         _time = time;
-        _expires = time.GetUtcNow() + TimeSpan.FromMinutes(5);
+        _expires = time.GetUtcNow() + Lifetime;
         string raw = new(RandomNumberGenerator.GetItems<char>(Pairing.Alphabet, 16));
         Code = string.Join('-', raw.Chunk(4).Select(c => new string(c)));
     }
