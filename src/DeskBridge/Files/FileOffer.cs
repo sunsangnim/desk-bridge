@@ -72,9 +72,9 @@ public sealed class FileOffer
 
     /// <summary>Everything to send, read from disk as it is consumed.</summary>
     /// <exception cref="IOException">A file changed or cannot be read.</exception>
-    public IEnumerable<Message> Messages()
+    public IEnumerable<Message> Messages(bool toDownloads = false)
     {
-        yield return new FilesBegin(_id, _items.Count, TotalBytes);
+        yield return new FilesBegin(_id, _items.Count, TotalBytes, toDownloads);
         foreach (var item in _items)
         {
             if (item.IsDirectory)

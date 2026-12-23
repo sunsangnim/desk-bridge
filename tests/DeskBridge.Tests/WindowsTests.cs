@@ -88,4 +88,43 @@ public class WindowsTests
         }
         finally { Directory.Delete(dir, true); }
     }
+
+    sealed class Zone(Action<string[]> dropped) : DropZone("노트북으로", dropped)
+    {
+        public DragDropEffects Bring(IDataObject data)
+        {
+            var e = new DragEventArgs(data, 0, 0, 0, DragDropEffects.Copy | DragDropEffects.Move, DragDropEffects.None);
+            OnDragEnter(e);
+            return e.Effect;
+        }
+        public void Drop(IDataObject data) => OnDragDrop(new DragEventArgs(data, 0, 0, 0, DragDropEffects.Copy, DragDropEffects.Copy));
+    }
+
+    [Fact]
+    public void Drop_zone_shows_itself_only_for_files()
+    {
+        Exception? error = null;
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                string[]? got = null;
+                using var zone = new Zone(p => got = p);
+                Assert.Equal(DragDropEffects.None, zone.Bring(With((DataFormats.UnicodeText, "x"))));
+                Assert.True(zone.Opacity < 0.05);
+                var files = With((DataFormats.FileDrop, new[] { "C:\\a.txt" }));
+                Assert.Equal(DragDropEffects.Copy, zone.Bring(files)); // the original stays
+                Assert.True(zone.Opacity > 0.9);
+                zone.Drop(files);
+                Assert.Equal("C:\\a.txt", Assert.Single(got!));
+                Assert.False(zone.Visible);
+            }
+            catch (Exception e) { error = e; }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+        Assert.Null(error);
+        Assert.Equal(new Rectangle(1680, 0, 240, 140), DropZone.Place(new(0, 0, 1920, 1080), new(1925, 5), new(240, 140)));
+    }
 }

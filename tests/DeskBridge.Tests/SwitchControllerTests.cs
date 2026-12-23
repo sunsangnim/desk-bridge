@@ -180,4 +180,21 @@ public class SwitchControllerTests
         _c.BlockInFullscreen = false;
         Assert.True(_c.OnMove(new(-3, -500)));
     }
+
+    [Fact]
+    public void Dragging_against_the_edge_is_reported_once_until_let_go()
+    {
+        var log = new List<Point?>();
+        _c.DragAtEdge += log.Add;
+        _c.OnButton(1, true);
+        _c.OnMove(new(-3, 500)); // not the laptop's edge
+        Assert.Empty(log);
+        _c.OnMove(new(-3, -500));
+        _c.OnMove(new(-4, -490));
+        Assert.False(_c.IsRemote);
+        _c.OnButton(1, false);
+        Assert.Equal([new Point(-3, -500), null], log);
+        _c.OnMove(new(-3, -500));
+        Assert.Equal(2, log.Count);
+    }
 }

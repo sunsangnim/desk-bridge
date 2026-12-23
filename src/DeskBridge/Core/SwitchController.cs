@@ -38,6 +38,10 @@ public sealed class SwitchController(IHostPlatform platform, Action<Message> sen
 
     public event Action<bool>? RemoteChanged;
 
+    /// <summary>Something is being dragged against the laptop's edge, at this point; null when the button is let go. Raised while locked.</summary>
+    public event Action<Point?>? DragAtEdge;
+    bool _dragAtEdge;
+
     public bool IsRemote { get { lock (_lock) return _remote; } }
 
     public void SetLayout(Rectangle[] screens, Rectangle laptop)
@@ -100,6 +104,11 @@ public sealed class SwitchController(IHostPlatform platform, Action<Message> sen
             }
 
             if (!_connected || !_laptop.Contains(p) || _screens.Any(s => s.Contains(p))) return false;
+            if (!_dragAtEdge && _owners.TryGetValue(ButtonKey + MouseButton.Left, out bool onLaptop) && !onLaptop && Placement.EntrySide(_screens, _laptop, p) is not null)
+            {
+                _dragAtEdge = true;
+                DragAtEdge?.Invoke(p);
+            }
             if (_owners.Any(o => o.Key >= ButtonKey) || (BlockInFullscreen && platform.IsFullscreenAppVisible())) return false;
 
             if (Placement.EntrySide(_screens, _laptop, p) is not { } side) return false;
@@ -117,7 +126,15 @@ public sealed class SwitchController(IHostPlatform platform, Action<Message> sen
 
     public bool OnButton(byte button, bool down)
     {
-        lock (_lock) return Route(ButtonKey + button, down, new MouseButton(button, down));
+        lock (_lock)
+        {
+            if (_dragAtEdge && button == MouseButton.Left && !down)
+            {
+                _dragAtEdge = false;
+                DragAtEdge?.Invoke(null);
+            }
+            return Route(ButtonKey + button, down, new MouseButton(button, down));
+        }
     }
 
     public bool OnWheel(int delta, bool horizontal)

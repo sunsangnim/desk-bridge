@@ -31,6 +31,8 @@ static unsafe class Native
     [DllImport("user32")] public static extern nint SetCursor(nint cursor);
     [DllImport("user32", SetLastError = true)] public static extern uint SendInput(uint count, INPUT* inputs, int size);
     [DllImport("user32")] public static extern bool LockWorkStation();
+    [DllImport("shell32", CharSet = CharSet.Unicode, PreserveSig = false)]
+    public static extern string SHGetKnownFolderPath([MarshalAs(UnmanagedType.LPStruct)] Guid id, uint flags, nint token);
     [DllImport("user32")] public static extern nint GetForegroundWindow();
     [DllImport("user32")] public static extern nint WindowFromPoint(Point p);
     [DllImport("user32")] public static extern nint GetAncestor(nint hwnd, uint flags);

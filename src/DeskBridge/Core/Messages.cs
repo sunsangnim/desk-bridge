@@ -28,7 +28,7 @@ public abstract record Message
             case UpdateBegin m: w.Write((byte)13); w.Write(m.Version); w.Write(m.Length); w.Write(m.Sha256.Length); w.Write(m.Sha256); break;
             case UpdateChunk m: w.Write((byte)14); w.Write(m.Data.Length); w.Write(m.Data); break;
             case UpdateFailed m: w.Write((byte)15); w.Write(m.Reason); break;
-            case FilesBegin m: w.Write((byte)16); w.Write(m.Id); w.Write(m.Count); w.Write(m.TotalBytes); break;
+            case FilesBegin m: w.Write((byte)16); w.Write(m.Id); w.Write(m.Count); w.Write(m.TotalBytes); w.Write(m.ToDownloads); break;
             case FileEntry m:
                 w.Write((byte)17); w.Write(m.Id); w.Write(m.Path); w.Write(m.IsDirectory); w.Write(m.Length);
                 w.Write(m.ModifiedUtcTicks); w.Write(m.FromInternet);
@@ -65,7 +65,7 @@ public abstract record Message
                 13 => new UpdateBegin(r.ReadString(), r.ReadInt64(), ReadBytes(r)),
                 14 => new UpdateChunk(ReadBytes(r)),
                 15 => new UpdateFailed(r.ReadString()),
-                16 => new FilesBegin(r.ReadInt32(), r.ReadInt32(), r.ReadInt64()),
+                16 => new FilesBegin(r.ReadInt32(), r.ReadInt32(), r.ReadInt64(), HasMore(r) && r.ReadBoolean()),
                 17 => new FileEntry(r.ReadInt32(), r.ReadString(), r.ReadBoolean(), r.ReadInt64(), r.ReadInt64(), r.ReadBoolean()),
                 18 => new FileData(r.ReadInt32(), ReadBytes(r)),
                 19 => new FilesEnd(r.ReadInt32()),
@@ -96,7 +96,8 @@ public sealed record Hello(bool Pairing, string Version = "") : Message;
 public sealed record Welcome(bool WantsUpdate = false, string Version = "") : Message;
 
 // Copied files, sent in this order and only to a peer that supports them (0.7.0 and later).
-public sealed record FilesBegin(int Id, int Count, long TotalBytes) : Message;
+/// <param name="ToDownloads">Dropped on the screen edge rather than copied. Understood by 0.9.0 and later.</param>
+public sealed record FilesBegin(int Id, int Count, long TotalBytes, bool ToDownloads = false) : Message;
 /// <param name="Path">Relative, separated by forward slashes. Never trusted by the receiver.</param>
 public sealed record FileEntry(int Id, string Path, bool IsDirectory, long Length, long ModifiedUtcTicks, bool FromInternet) : Message;
 public sealed record FileData(int Id, byte[] Data) : Message;
@@ -113,7 +114,10 @@ public sealed record Enter(int Session, Side Side, float Ratio) : Message;
 public sealed record Leave(int Session, float Ratio) : Message;
 public sealed record MouseMove(int Dx, int Dy) : Message;
 /// <param name="Button">1 left, 2 right, 3 middle, 4 and 5 side buttons.</param>
-public sealed record MouseButton(byte Button, bool Down) : Message;
+public sealed record MouseButton(byte Button, bool Down) : Message
+{
+    public const byte Left = 1;
+}
 public sealed record MouseWheel(int Delta, bool Horizontal) : Message;
 public sealed record KeyInput(ushort Vk, ushort Scan, bool Extended, bool Down) : Message;
 /// <summary>PC to laptop: the session ended, let go of everything.</summary>

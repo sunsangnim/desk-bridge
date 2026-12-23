@@ -29,7 +29,9 @@ public sealed class FileTransferTests : IDisposable
         public readonly TaskCompletionSource<string[]> Ready = new();
         public readonly TaskCompletionSource<string> Problem = new();
         public readonly FileReceiver Receiver;
-        public Inbound(string root) => Receiver = new FileReceiver(root, (_, _) => { }, p => Ready.TrySetResult(p), p => Problem.TrySetResult(p));
+        public readonly TaskCompletionSource<string[]> Dropped = new();
+        public Inbound(string root) => Receiver = new FileReceiver(root, Path.Combine(root, "..", "downloads"), (_, _) => { },
+            p => Ready.TrySetResult(p), p => Dropped.TrySetResult(p), p => Problem.TrySetResult(p));
     }
 
     static readonly TimeSpan Soon = TimeSpan.FromSeconds(10);
@@ -228,5 +230,58 @@ public sealed class FileTransferTests : IDisposable
         }
         FileReceiver.CleanUp(Inbox, TimeSpan.FromDays(1));
         Assert.Equal(["3"], Directory.GetDirectories(Inbox).Select(Path.GetFileName));
+    }
+
+    [Fact]
+    public async Task Dropped_files_go_to_downloads_without_overwriting()
+    {
+        string downloads = Directory.CreateDirectory(Path.Combine(_dir, "downloads")).FullName;
+        File.WriteAllText(Path.Combine(downloads, "a.txt"), "mine");
+        Directory.CreateDirectory(Path.Combine(downloads, "v1.2"));
+        var i = new Inbound(Inbox);
+        foreach (var m in FileOffer.Scan([Write("a.txt", [1]), Path.GetDirectoryName(Write("v1.2/b.txt", [2]))!]).Messages(toDownloads: true)) i.Receiver.Handle(m);
+        var paths = await i.Dropped.Task.WaitAsync(Soon);
+        Assert.Equal(["a (2).txt", "v1.2 (2)"], paths.Select(Path.GetFileName));
+        Assert.Equal("mine", File.ReadAllText(Path.Combine(downloads, "a.txt")));
+        Assert.Equal(2, Assert.Single(File.ReadAllBytes(Path.Combine(downloads, "v1.2 (2)", "b.txt"))));
+        Assert.False(i.Ready.Task.IsCompleted); // the clipboard is left alone
+    }
+
+    [Fact]
+    public async Task Copying_something_else_does_not_stop_dropped_files()
+    {
+        byte[] big = RandomNumberGenerator.GetBytes(5_000_000);
+        string file = Write("big.bin", big);
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        using var client = new TcpClient();
+        await client.ConnectAsync((IPEndPoint)listener.LocalEndpoint);
+        using var server = await listener.AcceptTcpClientAsync();
+        Connection from = new(client.GetStream()), to = new(server.GetStream());
+        var i = new Inbound(Inbox);
+        to.Received += i.Receiver.Handle;
+        void Fail(string p) => i.Problem.TrySetResult(p);
+        from.SendFiles(FileOffer.Scan([file]).Messages(toDownloads: true), Fail, dropped: true);
+        from.SendFiles(FileOffer.Scan([file]).Messages(), Fail); // waits its turn
+        await Task.Delay(100); // both are read ahead as far as they go
+        from.CancelFiles();
+        from.SendFiles(FileOffer.Scan([Write("copied.txt", [1])]).Messages(), Fail);
+        _ = from.RunAsync(cts.Token);
+        _ = to.RunAsync(cts.Token);
+        var dropped = await i.Dropped.Task.WaitAsync(Soon);
+        Assert.True(big.AsSpan().SequenceEqual(File.ReadAllBytes(dropped[0])));
+        Assert.Equal("copied.txt", Path.GetFileName(Assert.Single(await i.Ready.Task.WaitAsync(Soon))));
+        Assert.False(i.Problem.Task.IsCompleted);
+        cts.Cancel();
+    }
+
+    [Fact]
+    public void Older_versions_only_copy()
+    {
+        Assert.Equal(new FilesBegin(1, 2, 3, true), Message.Decode(new FilesBegin(1, 2, 3, true).Encode()));
+        Assert.Equal(new FilesBegin(1, 2, 3), Message.Decode(new FilesBegin(1, 2, 3).Encode()[..^1])); // 0.7.0 to 0.8.2
+        Assert.False(new Connection(Stream.Null) { PeerVersion = "0.8.2" }.PeerTakesDrops);
+        Assert.True(new Connection(Stream.Null) { PeerVersion = "0.9.0" }.PeerTakesDrops);
     }
 }

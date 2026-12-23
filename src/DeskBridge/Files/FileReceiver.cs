@@ -11,9 +11,9 @@ public sealed class FileReceiver
 {
     static readonly char[] BadCharacters = Path.GetInvalidFileNameChars(); // includes slashes, colon and control characters
 
-    readonly string _root;
+    readonly string _root, _downloads;
     readonly Action<int, long> _started;
-    readonly Action<string[]> _ready;
+    readonly Action<string[]> _ready, _dropped;
     readonly Action<string> _problem;
     readonly Channel<Message?> _queue = Channel.CreateBounded<Message?>(new BoundedChannelOptions(512) { SingleReader = true }); // up to 16 MB
 
@@ -28,10 +28,11 @@ public sealed class FileReceiver
 
     /// <param name="started">Number of files and folders, and total bytes.</param>
     /// <param name="ready">The received files and folders, complete.</param>
+    /// <param name="dropped">Files and folders that were dropped on the edge, already in the downloads folder.</param>
     /// <param name="problem">Ready to show to the user.</param>
-    public FileReceiver(string root, Action<int, long> started, Action<string[]> ready, Action<string> problem)
+    public FileReceiver(string root, string downloads, Action<int, long> started, Action<string[]> ready, Action<string[]> dropped, Action<string> problem)
     {
-        (_root, _started, _ready, _problem) = (root, started, ready, problem);
+        (_root, _downloads, _started, _ready, _dropped, _problem) = (root, downloads, started, ready, dropped, problem);
         _ = Task.Run(RunAsync);
     }
 
@@ -85,6 +86,7 @@ public sealed class FileReceiver
     {
         if (m.TotalBytes is < 0 or > FileOffer.MaxBytes || m.Count is <= 0 or > FileOffer.MaxEntries) throw new InvalidDataException("크기가 이상해요");
         Directory.CreateDirectory(_root);
+        CleanUp(_root, TimeSpan.FromHours(1)); // earlier ones may still be being pasted
         if (new DriveInfo(Path.GetPathRoot(Path.GetFullPath(_root))!).AvailableFreeSpace < m.TotalBytes + 500_000_000) throw new IOException("디스크 공간이 부족해요");
         _folder = Directory.CreateDirectory(Path.Combine(_root, Guid.NewGuid().ToString("N"))).FullName;
         (_batch, _entries, _announced) = (m, 0, 0);
@@ -133,9 +135,28 @@ public sealed class FileReceiver
     {
         FinishFile();
         if (_entries != _batch!.Count) throw new InvalidDataException("파일이 덜 왔어요");
+        bool toDownloads = _batch.ToDownloads;
         _batch = null;
-        CleanUp(_root, TimeSpan.FromHours(1)); // earlier ones may still be being pasted
-        _ready([.. _top]);
+        if (!toDownloads)
+        {
+            _ready([.. _top]);
+            return;
+        }
+        Directory.CreateDirectory(_downloads);
+        _dropped([.. _top.Select(MoveToDownloads)]);
+        Delete(_folder);
+    }
+
+    /// <summary>Never overwrites: a taken name gets a number.</summary>
+    string MoveToDownloads(string source)
+    {
+        string name = Path.GetFileName(source), target = Path.Combine(_downloads, name);
+        bool isFolder = Directory.Exists(source);
+        string stem = isFolder ? name : Path.GetFileNameWithoutExtension(name), extension = isFolder ? "" : Path.GetExtension(name);
+        for (int n = 2; Path.Exists(target); n++) target = Path.Combine(_downloads, $"{stem} ({n}){extension}");
+        if (isFolder) Microsoft.VisualBasic.FileIO.FileSystem.MoveDirectory(source, target); // unlike Directory.Move, also works to another drive
+        else File.Move(source, target);
+        return target;
     }
 
     void Discard()

@@ -30,6 +30,7 @@ abstract class TrayApp : ApplicationContext
 
     readonly ClipboardSync _clipboard;
     readonly FileReceiver _files;
+    readonly DropZone _dropZone;
     FileOffer? _pendingFiles;
     int _copies; // tells a finished scan whether something else was copied meanwhile
     uint _clipboardAtStart;
@@ -41,9 +42,11 @@ abstract class TrayApp : ApplicationContext
         (Settings, Identity) = (settings, identity);
         _ = Ui.Handle;
         _clipboard = new ClipboardSync((kind, data) => Current?.SendClip(kind, data), OnFilesCopied, Notify);
-        _files = new FileReceiver(Program.ReceivedFolder,
+        _dropZone = new DropZone(settings.Role == Role.Pc ? "노트북으로" : "컴퓨터로", SendDropped);
+        _files = new FileReceiver(Program.ReceivedFolder, Program.DownloadsFolder,
             (count, bytes) => Ui.BeginInvoke(() => OnFilesStarted(count, bytes)),
             paths => Ui.BeginInvoke(() => OnFilesReady(paths)),
+            paths => Ui.BeginInvoke(() => Notify($"다운로드 폴더에 받았어요: {Path.GetFileName(paths[0])}{(paths.Length > 1 ? $" 외 {paths.Length - 1}개" : "")}")),
             problem => Ui.BeginInvoke(() => Notify(problem)));
         _ = Task.Run(() => FileReceiver.CleanUp(Program.ReceivedFolder, TimeSpan.FromDays(1)));
         Menu.Renderer = new ThemedMenuRenderer(Theme.Current);
@@ -107,6 +110,25 @@ abstract class TrayApp : ApplicationContext
             }
         });
     }
+
+    /// <summary>Call from any thread when something is dragged against the edge, and with null when it is let go.</summary>
+    protected void OnDragAtEdge(Point? at) => Ui.BeginInvoke(() =>
+    {
+        if (at is not { } point) _dropZone.Finish();
+        else if (Current is { PeerTakesDrops: true }) _dropZone.Offer(point);
+    });
+
+    void SendDropped(string[] paths) => Task.Run(() =>
+    {
+        void Problem(string text) => Ui.BeginInvoke(() => Notify(text));
+        try
+        {
+            var offer = FileOffer.Scan(paths);
+            if (Current is { } connection) connection.SendFiles(offer.Messages(toDownloads: true), Problem, dropped: true);
+            else Problem("연결이 끊겨서 파일을 보내지 못했어요. 다시 끌어다 놓아 주세요.");
+        }
+        catch (FileOfferException e) { Problem(e.Message); }
+    });
 
     /// <summary>Call on the UI thread when the mouse goes to the other device.</summary>
     protected void SendPendingFiles()
@@ -200,6 +222,7 @@ abstract class TrayApp : ApplicationContext
         Stop.Cancel();
         Link.Wait(TimeSpan.FromSeconds(2)); // lets held keys be released
         _clipboard.Dispose();
+        _dropZone.Dispose();
         _tray.Dispose();
         base.ExitThreadCore();
     }
@@ -228,6 +251,7 @@ sealed class PcApp : TrayApp
                 if (Current is not null) ShowStatus(remote ? "노트북 조작 중 (Ctrl+Alt+Home: 돌아오기)" : "연결됨", true);
             });
         };
+        _controller.DragAtEdge += OnDragAtEdge;
         ApplyLayout();
         SystemEvents.DisplaySettingsChanged += OnDisplayChanged;
         SystemEvents.SessionSwitch += OnSessionSwitch;
@@ -424,6 +448,7 @@ sealed class LaptopApp : TrayApp
 
         _receiver = new InputReceiver(new Injector(), () => SystemInformation.VirtualScreen, m => Current?.Send(m));
         _receiver.Ended += () => Ui.BeginInvoke(SendPendingFiles);
+        _receiver.DragAtEdge += OnDragAtEdge;
         _update = new UpdateReceiver(Environment.ProcessPath!, WantsUpdate, (version, file) => _ = Task.Run(() => Install(version, file)), UpdateFailed);
         _link = new HostLink(identity, Environment.MachineName, () => Settings.PeerFingerprint,
             fingerprint => Ui.Invoke(() => OnPaired(fingerprint)), Program.Testing ? IPAddress.Loopback : IPAddress.Any, settings.Port, WantsUpdate);

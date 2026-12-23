@@ -75,4 +75,20 @@ public class InputReceiverTests
         _r.Handle(new KeyInput(0x41, 0x1E, false, true));
         Assert.Empty(_i.Log);
     }
+
+    [Fact]
+    public void Dragging_against_the_edge_is_reported_once_until_let_go()
+    {
+        var log = new List<Point?>();
+        _r.DragAtEdge += log.Add;
+        _r.Handle(new Enter(1, Side.Right, 0.5f));
+        _r.Handle(new MouseButton(1, true));
+        _r.Handle(new MouseMove(50, 0));
+        _r.Handle(new MouseMove(50, 0));
+        Assert.True(_r.IsActive);
+        _r.Handle(new MouseButton(1, false));
+        Assert.Equal(2, log.Count);
+        Assert.Equal(2559, log[0]!.Value.X);
+        Assert.Null(log[1]);
+    }
 }

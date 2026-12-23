@@ -62,7 +62,18 @@ public sealed class Connection(Stream stream)
     public string PeerVersion { get; init; } = "";
     public bool PeerTakesFiles => Version.TryParse(PeerVersion, out var version) && version >= new Version(0, 7, 0);
 
-    (Channel<Message> Queue, CancellationTokenSource Stop)? _files;
+    /// <summary>Whether files dropped on the edge can go to the peer's downloads folder.</summary>
+    public bool PeerTakesDrops => Version.TryParse(PeerVersion, out var version) && version >= new Version(0, 9, 0);
+
+    sealed class FileTransfer(bool dropped)
+    {
+        public readonly bool Dropped = dropped;
+        public readonly Channel<Message> Queue = Channel.CreateBounded<Message>(32);
+        public readonly CancellationTokenSource Stop = new();
+        public bool Started;
+    }
+
+    readonly List<FileTransfer> _files = []; // sent one after another
 
     public event Action<Message>? Received;
     public event Action<ClipKind, byte[]>? ClipReceived;
@@ -138,18 +149,17 @@ public sealed class Connection(Stream stream)
     }
 
     /// <summary>
-    /// Send copied files, replacing any still on their way. They are read on another task,
-    /// so a slow disk does not hold up input.
+    /// Send files. They are read on another task, so a slow disk does not hold up input.
+    /// Copied files replace copied files still on their way. Dropped files are always sent, after whatever is going on.
     /// </summary>
-    public void SendFiles(IEnumerable<Message> messages, Action<string> failed)
+    public void SendFiles(IEnumerable<Message> messages, Action<string> failed, bool dropped = false)
     {
-        CancelFiles();
-        var queue = Channel.CreateBounded<Message>(32);
-        var stop = new CancellationTokenSource();
+        if (!dropped) CancelFiles();
+        var transfer = new FileTransfer(dropped);
         lock (_clipLock)
         {
             if (_closed) return;
-            _files = (queue, stop);
+            _files.Add(transfer);
         }
         _ = Task.Run(async () =>
         {
@@ -157,43 +167,50 @@ public sealed class Connection(Stream stream)
             {
                 foreach (var message in messages)
                 {
-                    await queue.Writer.WriteAsync(message, stop.Token);
+                    await transfer.Queue.Writer.WriteAsync(message, transfer.Stop.Token);
                     _signal.Release();
                 }
             }
-            catch (OperationCanceledException) { }
+            catch (OperationCanceledException)
+            {
+                if (dropped) failed("연결이 끊겨서 파일을 보내지 못했어요. 다시 끌어다 놓아 주세요.");
+            }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
                 lock (_clipLock)
                 {
-                    if (stop.IsCancellationRequested) return; // replaced by a newer copy
-                    CancelFiles();
+                    if (transfer.Stop.IsCancellationRequested) return; // replaced by a newer copy
+                    Cancel(transfer);
                 }
                 failed($"파일을 보내지 못했어요({e.Message}).");
             }
         });
     }
 
-    public bool IsSendingFiles { get { lock (_clipLock) return _files is not null; } }
+    public bool IsSendingFiles { get { lock (_clipLock) return _files.Count > 0; } }
 
-    /// <summary>Stop sending files, for example because something else was copied.</summary>
+    /// <summary>Stop sending copied files, for example because something else was copied. Dropped files continue.</summary>
     public void CancelFiles()
     {
         lock (_clipLock)
-        {
-            if (_files is not { } files) return;
-            files.Stop.Cancel();
-            _files = null;
-            if (!_closed) Send(new FilesCancel());
-        }
+            foreach (var transfer in _files.Where(f => !f.Dropped).ToArray()) Cancel(transfer);
+    }
+
+    void Cancel(FileTransfer transfer)
+    {
+        transfer.Stop.Cancel();
+        _files.Remove(transfer);
+        if (transfer.Started && !_closed) Send(new FilesCancel()); // otherwise the peer may be receiving another one
+        _signal.Release(); // the next one may be waiting
     }
 
     Message? NextFileMessage()
     {
         lock (_clipLock)
         {
-            if (_files is not { } files || !files.Queue.Reader.TryRead(out var message)) return null;
-            if (message is FilesEnd) _files = null; // all sent: nothing left to cancel
+            if (_files.Count == 0 || !_files[0].Queue.Reader.TryRead(out var message)) return null;
+            _files[0].Started = true;
+            if (message is FilesEnd) _files.RemoveAt(0); // all sent: nothing left to cancel
             return message;
         }
     }
@@ -249,7 +266,7 @@ public sealed class Connection(Stream stream)
         lock (_clipLock)
         {
             _closed = true;
-            CancelFiles();
+            foreach (var transfer in _files.ToArray()) Cancel(transfer);
         }
         CloseUpdate();
         cts.Cancel();

@@ -14,6 +14,11 @@ static class Program
         ? Path.Combine(DataArgs[1], "Received")
         : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DeskBridge", "Received");
 
+    /// <summary>Where files dropped on the other device's edge arrive. The user may have moved the folder.</summary>
+    public static string DownloadsFolder => Testing
+        ? Path.Combine(DataArgs[1], "Downloads")
+        : Win.Native.SHGetKnownFolderPath(new Guid("374DE290-123F-4565-9164-39C4925E467B"), 0, 0);
+
     [STAThread]
     static int Main(string[] args)
     {

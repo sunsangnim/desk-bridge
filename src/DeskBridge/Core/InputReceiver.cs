@@ -22,6 +22,10 @@ public sealed class InputReceiver(IInjector injector, Func<Rectangle> bounds, Ac
     /// <summary>The PC stopped controlling this laptop. Raised while locked, so hand the work over.</summary>
     public event Action? Ended;
 
+    /// <summary>Something is being dragged against the PC's edge, at this point; null when the button is let go. Raised while locked.</summary>
+    public event Action<Point?>? DragAtEdge;
+    bool _dragAtEdge;
+
     /// <summary>The PC is controlling this laptop right now.</summary>
     public bool IsActive { get { lock (_lock) return _active; } }
 
@@ -45,6 +49,7 @@ public sealed class InputReceiver(IInjector injector, Func<Rectangle> bounds, Ac
                 case MouseButton m:
                     if (m.Down) _buttons.Add(m.Button); else _buttons.Remove(m.Button);
                     injector.Button(m.Button, m.Down);
+                    if (m is { Button: MouseButton.Left, Down: false }) EndDrag();
                     break;
                 case KeyInput m:
                     if (m.Down) _keys[m.Vk] = m; else _keys.Remove(m.Vk);
@@ -68,7 +73,13 @@ public sealed class InputReceiver(IInjector injector, Func<Rectangle> bounds, Ac
         var clamped = EdgeMap.Clamp(area, target);
         // Slide along the edge first, so a diagonal push into a corner still counts.
         var pushed = _side is Side.Left or Side.Right ? target with { Y = clamped.Y } : target with { X = clamped.X };
-        if (_buttons.Count == 0 && EdgeMap.IsBeyond(area, _side, pushed))
+        bool beyond = EdgeMap.IsBeyond(area, _side, pushed);
+        if (beyond && !_dragAtEdge && _buttons.Contains(MouseButton.Left))
+        {
+            _dragAtEdge = true;
+            DragAtEdge?.Invoke(clamped);
+        }
+        if (beyond && _buttons.Count == 0)
         {
             float ratio = EdgeMap.Ratio(area, _side, pushed);
             Release();
@@ -76,6 +87,13 @@ public sealed class InputReceiver(IInjector injector, Func<Rectangle> bounds, Ac
             return;
         }
         injector.MoveTo(clamped);
+    }
+
+    void EndDrag()
+    {
+        if (!_dragAtEdge) return;
+        _dragAtEdge = false;
+        DragAtEdge?.Invoke(null);
     }
 
     void Release()
@@ -86,6 +104,7 @@ public sealed class InputReceiver(IInjector injector, Func<Rectangle> bounds, Ac
         foreach (var button in _buttons) injector.Button(button, false);
         _keys.Clear();
         _buttons.Clear();
+        EndDrag();
         if (wasActive) Ended?.Invoke();
     }
 }
