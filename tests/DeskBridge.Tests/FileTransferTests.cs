@@ -280,9 +280,15 @@ public sealed class FileTransferTests : IDisposable
     [InlineData("setup.EXE", true)]
     [InlineData("run.ps1", true)]
     [InlineData("link.lnk", true)]
+    [InlineData("a.zip", true)]
+    [InlineData("a.docm", true)]
+    [InlineData("a.xll", true)]
+    [InlineData("a.msixbundle", true)]
+    [InlineData("a.unknown", true)]
+    [InlineData("no extension", true)]
     [InlineData("사진.jpg", false)]
     [InlineData("보고서.docx", false)]
-    public async Task Programs_are_marked_whatever_the_sender_says(string name, bool marked)
+    public async Task Only_plain_documents_and_media_are_trusted_to_be_unmarked(string name, bool marked)
     {
         var i = new Inbound(Inbox);
         i.Receiver.Handle(new FilesBegin(1, 1, 1, ToDownloads: true));
