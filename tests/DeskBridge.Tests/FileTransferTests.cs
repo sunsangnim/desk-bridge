@@ -276,6 +276,22 @@ public sealed class FileTransferTests : IDisposable
         cts.Cancel();
     }
 
+    [Theory]
+    [InlineData("setup.EXE", true)]
+    [InlineData("run.ps1", true)]
+    [InlineData("link.lnk", true)]
+    [InlineData("사진.jpg", false)]
+    [InlineData("보고서.docx", false)]
+    public async Task Programs_are_marked_whatever_the_sender_says(string name, bool marked)
+    {
+        var i = new Inbound(Inbox);
+        i.Receiver.Handle(new FilesBegin(1, 1, 1, ToDownloads: true));
+        i.Receiver.Handle(new FileEntry(1, name, false, 1, 0, FromInternet: false));
+        i.Receiver.Handle(new FileData(1, [1]));
+        i.Receiver.Handle(new FilesEnd(1));
+        Assert.Equal(marked, FileOffer.IsFromInternet(Assert.Single(await i.Dropped.Task.WaitAsync(Soon))));
+    }
+
     [Fact]
     public void Older_versions_only_copy()
     {

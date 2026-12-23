@@ -11,6 +11,15 @@ public sealed class FileReceiver
 {
     static readonly char[] BadCharacters = Path.GetInvalidFileNameChars(); // includes slashes, colon and control characters
 
+    // Marked as downloaded whatever the sender says, so Windows warns before running them.
+    // The laptop cannot otherwise control the PC, and must not be able to slip a trusted-looking program onto it.
+    static readonly HashSet<string> Programs = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".exe", ".com", ".scr", ".pif", ".cpl", ".dll", ".ocx", ".sys", ".msi", ".msp", ".msix", ".appx", ".appinstaller",
+        ".bat", ".cmd", ".ps1", ".psm1", ".vbs", ".vbe", ".js", ".jse", ".wsf", ".wsh", ".hta", ".jar", ".reg", ".inf", ".msc", ".chm",
+        ".lnk", ".url", ".scf", ".library-ms", ".search-ms", ".settingcontent-ms", ".iso", ".img", ".vhd", ".vhdx",
+    };
+
     readonly string _root, _downloads;
     readonly Action<int, long> _started;
     readonly Action<string[]> _ready, _dropped;
@@ -126,7 +135,7 @@ public sealed class FileReceiver
         string path = _file.Name;
         _file.Dispose();
         _file = null;
-        if (_entry!.FromInternet) File.WriteAllText(path + ":Zone.Identifier", "[ZoneTransfer]\r\nZoneId=3\r\n");
+        if (_entry!.FromInternet || Programs.Contains(Path.GetExtension(path))) File.WriteAllText(path + ":Zone.Identifier", "[ZoneTransfer]\r\nZoneId=3\r\n");
         if (_entry.ModifiedUtcTicks > DateTime.UnixEpoch.Ticks && _entry.ModifiedUtcTicks < DateTime.MaxValue.Ticks)
             File.SetLastWriteTimeUtc(path, new DateTime(_entry.ModifiedUtcTicks, DateTimeKind.Utc));
     }
