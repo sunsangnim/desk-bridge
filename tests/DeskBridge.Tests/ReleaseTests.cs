@@ -9,6 +9,8 @@ public sealed class ReleaseTests : IDisposable
     const string Url = "https://github.com/sunsangnim/desk-bridge/releases/download/v9.1.0/DeskBridge.exe";
     readonly string _dir = Directory.CreateTempSubdirectory("deskbridge-test").FullName;
     readonly byte[] _file = RandomNumberGenerator.GetBytes(300_000);
+    readonly ECDsa _key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+    string? _signature;
 
     public void Dispose() => Directory.Delete(_dir, true);
 
@@ -17,12 +19,18 @@ public sealed class ReleaseTests : IDisposable
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) => Task.FromResult(answer(request));
     }
 
-    static ReleaseChecker Checker(Func<HttpRequestMessage, HttpResponseMessage> answer) => new(new HttpClient(new Web(answer)));
+    string Sign(string version) => Convert.ToBase64String(_key.SignData(ReleaseChecker.SignedText(version, _file.Length, SHA256.HashData(_file)), HashAlgorithmName.SHA256));
+
+    // Serves a valid signature for 9.1.0 unless a test sets another one.
+    ReleaseChecker Checker(Func<HttpRequestMessage, HttpResponseMessage> answer) => new(
+        new HttpClient(new Web(q => q.RequestUri!.AbsolutePath.EndsWith(".sig") ? Json(_signature ?? Sign("9.1.0")) : answer(q))),
+        Convert.ToBase64String(_key.ExportSubjectPublicKeyInfo()));
     static HttpResponseMessage Json(string text) => new(HttpStatusCode.OK) { Content = new StringContent(text) };
 
     string ReleaseJson(string tag = "v9.1.0", string url = Url, string? digest = null, string asset = "DeskBridge.exe") => $$"""
         { "tag_name": "{{tag}}", "draft": false, "body": "## 바뀐 점\r\n\r\n- **팝업:** [자세히](https://example.com) `코드`",
-          "assets": [ { "name": "{{asset}}", "size": {{_file.Length}}, "digest": "{{digest ?? "sha256:" + Convert.ToHexString(SHA256.HashData(_file)).ToLowerInvariant()}}", "browser_download_url": "{{url}}" } ] }
+          "assets": [ { "name": "{{asset}}", "size": {{_file.Length}}, "digest": "{{digest ?? "sha256:" + Convert.ToHexString(SHA256.HashData(_file)).ToLowerInvariant()}}", "browser_download_url": "{{url}}" },
+            { "name": "DeskBridge.exe.sig", "size": 96, "digest": "", "browser_download_url": "{{Url}}.sig" } ] }
         """;
 
     [Fact]
@@ -37,6 +45,8 @@ public sealed class ReleaseTests : IDisposable
     [Fact]
     public async Task Ignores_releases_that_are_not_newer_or_not_usable()
     {
+        _signature = Sign("9.2.0"); // valid, so each case below fails for its own reason
+        Assert.NotNull(await Checker(_ => Json(ReleaseJson("v9.2.0"))).FindNewerAsync("9.1.0", default));
         async Task Nothing(string json) => Assert.Null(await Checker(_ => Json(json)).FindNewerAsync("9.1.0", default));
         await Nothing(ReleaseJson());
         await Nothing(ReleaseJson("v9.0.9"));
@@ -47,6 +57,23 @@ public sealed class ReleaseTests : IDisposable
         await Nothing(ReleaseJson("v9.2.0", url: "https://example.com/DeskBridge.exe"));
         await Nothing("{}");
         await Nothing("not json");
+    }
+
+    [Fact]
+    public async Task Rejects_releases_without_our_signature()
+    {
+        async Task<Release?> Find(string? signature, string json)
+        {
+            _signature = signature;
+            return await Checker(_ => Json(json)).FindNewerAsync("0.6.0", default);
+        }
+        Assert.NotNull(await Find(null, ReleaseJson()));
+        using var other = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        Assert.Null(await Find(Convert.ToBase64String(other.SignData(ReleaseChecker.SignedText("9.1.0", _file.Length, SHA256.HashData(_file)), HashAlgorithmName.SHA256)), ReleaseJson()));
+        Assert.Null(await Find(Sign("9.0.0"), ReleaseJson())); // an older signed file under a new number
+        Assert.Null(await Find(null, ReleaseJson(digest: "sha256:" + new string('0', 64))));
+        Assert.Null(await Find("%%%", ReleaseJson()));
+        Assert.Null(await Find(null, ReleaseJson().Replace("DeskBridge.exe.sig\", \"size", "other\", \"size")));
     }
 
     [Fact]
@@ -90,6 +117,6 @@ public sealed class ReleaseTests : IDisposable
         Assert.NotNull(release);
         string? path = await checker.DownloadAsync(release, Path.Combine(_dir, "DeskBridge.exe"), _ => { }, default);
         Assert.NotNull(path);
-        Assert.True(Updater.SelfTest(path, release.Version, ["--data", Path.Combine(_dir, "data")]));
+        Assert.Null(Updater.SelfTest(path, release.Version, ["--data", Path.Combine(_dir, "data")]));
     }
 }

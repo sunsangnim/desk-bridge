@@ -38,41 +38,45 @@ public static class Updater
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
     }
 
-    /// <summary>Starts the new exe in a mode that only checks that it can run here.</summary>
-    public static bool SelfTest(string file, string version, IEnumerable<string> args)
+    /// <summary>Starts the new exe in a mode that only checks that it can run here. Returns what went wrong, or null.</summary>
+    public static string? SelfTest(string file, string version, IEnumerable<string> args)
     {
         try
         {
-            if (FileVersionInfo.GetVersionInfo(file).FileVersion is not { } found || !found.StartsWith(version + ".", StringComparison.Ordinal)) return false;
+            string? found = FileVersionInfo.GetVersionInfo(file).FileVersion;
+            if (found is null || !found.StartsWith(version + ".", StringComparison.Ordinal)) return $"받은 파일의 버전이 달라요({found ?? "없음"}).";
             using var process = Process.Start(new ProcessStartInfo(file, [SelfTestArg, .. args]) { UseShellExecute = false })!;
-            if (process.WaitForExit(30_000)) return process.ExitCode == 0;
+            if (process.WaitForExit(60_000)) return process.ExitCode == 0 ? null : $"시험 실행이 실패했어요(코드 {process.ExitCode}).";
             process.Kill();
-            return false;
+            return "시험 실행이 1분 안에 끝나지 않았어요.";
         }
-        catch (Exception e) when (e is System.ComponentModel.Win32Exception or IOException or InvalidOperationException) { return false; }
+        catch (Exception e) when (e is System.ComponentModel.Win32Exception or IOException or InvalidOperationException) { return $"시험 실행을 할 수 없어요({e.Message})."; }
     }
 
-    /// <summary>Windows cannot overwrite a running exe but can rename it. Puts everything back if any step fails.</summary>
-    public static bool Swap(string exe, string newFile, Func<string, bool> selfTest)
+    /// <summary>Windows cannot overwrite a running exe but can rename it. Puts everything back if any step fails, and returns what went wrong.</summary>
+    public static string? Swap(string exe, string newFile, Func<string, string?> selfTest)
     {
         string old = OldPath(exe);
         bool moved = false;
+        string? problem;
         try
         {
-            if (selfTest(newFile))
+            problem = selfTest(newFile);
+            if (problem is null)
             {
                 Retry(() => File.Move(exe, old, overwrite: true));
                 moved = true;
                 Retry(() => File.Move(newFile, exe));
-                return true;
+                return null;
             }
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             if (moved) Retry(() => File.Move(old, exe));
+            problem = $"파일을 바꿀 수 없어요({e.Message}).";
         }
         TryDelete(newFile);
-        return false;
+        return problem;
     }
 
     /// <summary>Remove what an earlier update left behind.</summary>
@@ -107,7 +111,7 @@ public static class Updater
 }
 
 /// <summary>Laptop side: writes the offered exe next to the current one and checks it.</summary>
-public sealed class UpdateReceiver(string exe, Func<string, bool> isWanted, Action<string, string> ready, Action<string> failed)
+public sealed class UpdateReceiver(string exe, Func<string, bool> isWanted, Action<string, string> ready, Action<string, string> failed)
 {
     readonly string _path = Updater.DownloadPath(exe);
     UpdateBegin? _begin;
@@ -122,7 +126,7 @@ public sealed class UpdateReceiver(string exe, Func<string, bool> isWanted, Acti
             if (message is UpdateBegin begin) Begin(begin);
             else if (message is UpdateChunk chunk && _file is not null) Add(chunk.Data);
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Fail(); } // disk full or a read-only folder
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Fail($"파일을 저장할 수 없어요({e.Message})."); } // disk full or a read-only folder
     }
 
     /// <summary>Drop a partial download, for example when the connection ends.</summary>
@@ -140,7 +144,7 @@ public sealed class UpdateReceiver(string exe, Func<string, bool> isWanted, Acti
         _begin = begin;
         if (begin.Length is <= 0 or > Updater.MaxBytes)
         {
-            Fail();
+            Fail("파일 크기가 이상해요.");
             return;
         }
         _file = new FileStream(_path, FileMode.Create, FileAccess.Write, FileShare.None);
@@ -151,7 +155,7 @@ public sealed class UpdateReceiver(string exe, Func<string, bool> isWanted, Acti
     {
         if (data.Length > _begin!.Length - _file!.Length)
         {
-            Fail();
+            Fail("파일 크기가 맞지 않아요.");
             return;
         }
         _file.Write(data);
@@ -161,17 +165,17 @@ public sealed class UpdateReceiver(string exe, Func<string, bool> isWanted, Acti
         bool intact = CryptographicOperations.FixedTimeEquals(_hash.GetHashAndReset(), _begin.Sha256);
         if (!intact)
         {
-            Fail();
+            Fail("받은 파일이 손상됐어요.");
             return;
         }
         Close();
         ready(_begin.Version, _path);
     }
 
-    void Fail()
+    void Fail(string reason)
     {
         Reset();
-        failed(_begin!.Version);
+        failed(_begin!.Version, reason);
     }
 
     void Close()

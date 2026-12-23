@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using DeskBridge.Core;
@@ -12,10 +14,15 @@ public sealed partial class ReleaseChecker
     const string Latest = "https://api.github.com/repos/sunsangnim/desk-bridge/releases/latest";
     const string Downloads = "/sunsangnim/desk-bridge/releases/download/";
 
-    readonly HttpClient _http;
+    // The private half is on the developer's PC, not on GitHub, so taking over the account is not enough to ship an update.
+    const string PublicKey = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEqYhfp401LBD5wGnyplqB18wzolKj0MZNeiJymSudJver/bkTTAMSjcsQK4qZCEzfLvJfJQxcuuuTsaWZclGHwA==";
 
-    public ReleaseChecker(HttpClient? http = null)
+    readonly HttpClient _http;
+    readonly string _publicKey;
+
+    public ReleaseChecker(HttpClient? http = null, string publicKey = PublicKey)
     {
+        _publicKey = publicKey;
         _http = http ?? new HttpClient();
         _http.DefaultRequestHeaders.UserAgent.ParseAdd("DeskBridge"); // GitHub requires a name
     }
@@ -32,18 +39,34 @@ public sealed partial class ReleaseChecker
             string version = root.GetProperty("tag_name").GetString()!.TrimStart('v');
             if (!Updater.IsWanted(version, own, null)) return null;
 
-            foreach (var asset in root.GetProperty("assets").EnumerateArray())
-            {
-                if (asset.GetProperty("name").GetString() != "DeskBridge.exe") continue;
-                var url = new Uri(asset.GetProperty("browser_download_url").GetString()!);
-                string digest = asset.GetProperty("digest").GetString() ?? "";
-                if (url.Scheme != Uri.UriSchemeHttps || url.Host != "github.com" || !url.AbsolutePath.StartsWith(Downloads, StringComparison.Ordinal)) return null;
-                if (!digest.StartsWith("sha256:", StringComparison.Ordinal) || digest.Length != 7 + 64) return null;
-                return new Release(version, Plain(root.GetProperty("body").GetString() ?? ""), url, asset.GetProperty("size").GetInt64(), Convert.FromHexString(digest.AsSpan(7)));
-            }
-            return null;
+            JsonElement Asset(string name) => root.GetProperty("assets").EnumerateArray().First(a => a.GetProperty("name").GetString() == name);
+            var exe = Asset("DeskBridge.exe");
+            var signature = Asset("DeskBridge.exe.sig");
+            string digest = exe.GetProperty("digest").GetString() ?? "";
+            if (!digest.StartsWith("sha256:", StringComparison.Ordinal) || digest.Length != 7 + 64 || signature.GetProperty("size").GetInt64() > 1000) return null;
+            var release = new Release(version, Plain(root.GetProperty("body").GetString() ?? ""), DownloadUrl(exe), exe.GetProperty("size").GetInt64(), Convert.FromHexString(digest.AsSpan(7)));
+            byte[] signed = Convert.FromBase64String(await _http.GetStringAsync(DownloadUrl(signature), timeout.Token));
+            return IsSigned(release, signed) ? release : null;
         }
-        catch (Exception e) when (e is HttpRequestException or OperationCanceledException or JsonException or KeyNotFoundException or InvalidOperationException or FormatException) { return null; }
+        catch (Exception e) when (e is HttpRequestException or OperationCanceledException or JsonException or KeyNotFoundException or InvalidOperationException or FormatException or CryptographicException) { return null; }
+    }
+
+    static Uri DownloadUrl(JsonElement asset)
+    {
+        var url = new Uri(asset.GetProperty("browser_download_url").GetString()!);
+        return url.Scheme == Uri.UriSchemeHttps && url.Host == "github.com" && url.AbsolutePath.StartsWith(Downloads, StringComparison.Ordinal)
+            ? url : throw new FormatException("Unexpected download address");
+    }
+
+    /// <summary>What release.ps1 signs. Covers the version, so an old signed file cannot pose as a new one.</summary>
+    public static byte[] SignedText(string version, long size, byte[] sha256) =>
+        Encoding.UTF8.GetBytes($"desk-bridge-release-v1|{version}|{size}|{Convert.ToHexString(sha256).ToLowerInvariant()}");
+
+    bool IsSigned(Release r, byte[] signature)
+    {
+        using var key = ECDsa.Create();
+        key.ImportSubjectPublicKeyInfo(Convert.FromBase64String(_publicKey), out _);
+        return key.VerifyData(SignedText(r.Version, r.Size, r.Sha256), signature, HashAlgorithmName.SHA256);
     }
 
     /// <summary>Saves the new exe next to the current one. Null when the download failed or did not match its checksum.</summary>
@@ -51,7 +74,7 @@ public sealed partial class ReleaseChecker
     {
         string? done = null;
         bool failed = false;
-        var receiver = new UpdateReceiver(exe, _ => true, (_, file) => done = file, _ => failed = true);
+        var receiver = new UpdateReceiver(exe, _ => true, (_, file) => done = file, (_, _) => failed = true);
         try
         {
             using var response = await _http.GetAsync(release.Url, HttpCompletionOption.ResponseHeadersRead, ct);

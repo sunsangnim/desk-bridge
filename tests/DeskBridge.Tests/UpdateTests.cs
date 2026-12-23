@@ -24,6 +24,7 @@ public sealed class UpdateTests : IDisposable
         Assert.Equal(3, new Welcome(true).Encode()[0]);
         Assert.Equal(new Hello(false, "0.5.0"), Message.Decode(new Hello(false, "0.5.0").Encode()));
         Assert.Equal(new Welcome(true), Message.Decode(new Welcome(true).Encode()));
+        Assert.Equal(new UpdateFailed("이유"), Message.Decode(new UpdateFailed("이유").Encode()));
     }
 
     [Theory]
@@ -41,7 +42,7 @@ public sealed class UpdateTests : IDisposable
     (UpdateReceiver Receiver, List<string> Log) Receiver()
     {
         var log = new List<string>();
-        return (new UpdateReceiver(Exe, v => v == "9.0.0", (v, file) => log.Add($"ready {v} {Path.GetFileName(file)}"), v => log.Add($"failed {v}")), log);
+        return (new UpdateReceiver(Exe, v => v == "9.0.0", (v, file) => log.Add($"ready {v} {Path.GetFileName(file)}"), (v, _) => log.Add($"failed {v}")), log);
     }
 
     [Fact]
@@ -82,7 +83,7 @@ public sealed class UpdateTests : IDisposable
     {
         File.WriteAllText(Exe, "old");
         File.WriteAllText(New, "new");
-        Assert.True(Updater.Swap(Exe, New, _ => true));
+        Assert.Null(Updater.Swap(Exe, New, _ => null));
         Assert.Equal("new", File.ReadAllText(Exe));
         Assert.Equal("old", File.ReadAllText(Old));
         Updater.CleanUp(Exe);
@@ -94,7 +95,7 @@ public sealed class UpdateTests : IDisposable
     {
         File.WriteAllText(Exe, "old");
         File.WriteAllText(New, "new");
-        Assert.False(Updater.Swap(Exe, New, _ => false));
+        Assert.Equal("broken", Updater.Swap(Exe, New, _ => "broken"));
         Assert.Equal("old", File.ReadAllText(Exe));
         Assert.False(File.Exists(New));
     }
@@ -104,7 +105,7 @@ public sealed class UpdateTests : IDisposable
     {
         File.WriteAllText(Exe, "old");
         File.WriteAllText(New, "new");
-        Assert.False(Updater.Swap(Exe, New, f => { File.Delete(f); return true; }));
+        Assert.NotNull(Updater.Swap(Exe, New, f => { File.Delete(f); return null; }));
         Assert.Equal("old", File.ReadAllText(Exe));
     }
 }

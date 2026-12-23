@@ -170,7 +170,11 @@ sealed class PcApp : TrayApp
         _link = new ClientLink(identity, Peer, settings.Port);
         _link.Connected += c =>
         {
-            c.Received += m => { if (m is Leave leave) _controller.OnPeerLeave(leave.Session, leave.Ratio); };
+            c.Received += m =>
+            {
+                if (m is Leave leave) _controller.OnPeerLeave(leave.Session, leave.Ratio);
+                else if (m is UpdateFailed problem) Ui.BeginInvoke(() => Notify($"노트북 업데이트를 못 했어요. {problem.Reason} 지금 버전으로 계속 연결돼요."));
+            };
             OnConnected(c);
             _controller.SetConnected(true);
             if (c.PeerWantsUpdate) _ = Task.Run(() =>
@@ -234,7 +238,7 @@ sealed class PcApp : TrayApp
                 Updater.TryDelete(file);
                 return "취소했어요.";
             }
-            return Updater.Swap(exe, file, f => Updater.SelfTest(f, release.Version, Program.DataArgs)) ? null : "새 버전이 이 컴퓨터에서 실행되지 않아서 지금 버전을 그대로 써요.";
+            return Updater.Swap(exe, file, f => Updater.SelfTest(f, release.Version, Program.DataArgs)) is { } problem ? $"{problem} 지금 버전을 그대로 써요." : null;
         });
         if (result is null) Restart();
         return result;
@@ -343,11 +347,7 @@ sealed class LaptopApp : TrayApp
         if (!Program.Testing) AllowThroughFirewall(); // before listening, or Windows shows its own, more confusing prompt
 
         _receiver = new InputReceiver(new Injector(), () => SystemInformation.VirtualScreen, m => Current?.Send(m));
-        _update = new UpdateReceiver(Environment.ProcessPath!, WantsUpdate, (version, file) => _ = Task.Run(() => Install(version, file)), version =>
-        {
-            _failedUpdate = version;
-            Ui.BeginInvoke(() => Notify("업데이트를 받지 못해서 지금 버전을 그대로 써요."));
-        });
+        _update = new UpdateReceiver(Environment.ProcessPath!, WantsUpdate, (version, file) => _ = Task.Run(() => Install(version, file)), UpdateFailed);
         _link = new HostLink(identity, Environment.MachineName, () => Settings.PeerFingerprint,
             fingerprint => Ui.Invoke(() => OnPaired(fingerprint)), Program.Testing ? IPAddress.Loopback : IPAddress.Any, settings.Port, WantsUpdate);
         _link.Connected += c =>
@@ -377,16 +377,22 @@ sealed class LaptopApp : TrayApp
 
     bool WantsUpdate(string version) => !_installing && Updater.IsWanted(version, AppVersion.Text, _failedUpdate);
 
+    void UpdateFailed(string version, string reason)
+    {
+        _failedUpdate = version;
+        Current?.Send(new UpdateFailed(reason)); // the PC is where the user is looking
+        Ui.BeginInvoke(() => Notify($"업데이트를 못 해서 지금 버전을 그대로 써요. {reason}"));
+    }
+
     void Install(string version, string file)
     {
         _installing = true;
         string exe = Environment.ProcessPath!;
         while (_receiver.IsActive) Thread.Sleep(500); // not in the middle of someone's work
-        if (!Updater.Swap(exe, file, f => Updater.SelfTest(f, version, Program.DataArgs)))
+        if (Updater.Swap(exe, file, f => Updater.SelfTest(f, version, Program.DataArgs)) is { } problem)
         {
-            _failedUpdate = version;
             _installing = false;
-            Ui.BeginInvoke(() => Notify("새 버전이 이 노트북에서 실행되지 않아서 지금 버전을 그대로 써요."));
+            UpdateFailed(version, problem);
             return;
         }
         Ui.BeginInvoke(Restart);

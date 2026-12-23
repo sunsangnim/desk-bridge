@@ -27,6 +27,7 @@ public abstract record Message
             case PairProof m: w.Write((byte)12); w.Write(m.Proof.Length); w.Write(m.Proof); w.Write(m.Name); break;
             case UpdateBegin m: w.Write((byte)13); w.Write(m.Version); w.Write(m.Length); w.Write(m.Sha256.Length); w.Write(m.Sha256); break;
             case UpdateChunk m: w.Write((byte)14); w.Write(m.Data.Length); w.Write(m.Data); break;
+            case UpdateFailed m: w.Write((byte)15); w.Write(m.Reason); break;
             default: throw new InvalidOperationException(GetType().Name);
         }
         w.Flush();
@@ -55,6 +56,7 @@ public abstract record Message
                 12 => new PairProof(ReadBytes(r), r.ReadString()),
                 13 => new UpdateBegin(r.ReadString(), r.ReadInt64(), ReadBytes(r)),
                 14 => new UpdateChunk(ReadBytes(r)),
+                15 => new UpdateFailed(r.ReadString()),
                 var type => throw new InvalidDataException($"Unknown message type {type}"),
             };
         }
@@ -81,6 +83,8 @@ public sealed record Hello(bool Pairing, string Version = "") : Message;
 public sealed record Welcome(bool WantsUpdate = false) : Message;
 public sealed record UpdateBegin(string Version, long Length, byte[] Sha256) : Message;
 public sealed record UpdateChunk(byte[] Data) : Message;
+/// <summary>Laptop to PC, only ever in answer to an update from that PC, so the PC is new enough to understand it.</summary>
+public sealed record UpdateFailed(string Reason) : Message;
 /// <summary>PC to laptop: input now goes to the laptop, starting from the given side.</summary>
 public sealed record Enter(int Session, Side Side, float Ratio) : Message;
 /// <summary>Laptop to PC: the cursor went back over the edge.</summary>
