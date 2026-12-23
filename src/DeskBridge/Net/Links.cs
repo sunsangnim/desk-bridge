@@ -115,6 +115,8 @@ public sealed class HostLink(X509Certificate2 identity, string name, Func<string
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         lock (_lock)
         {
+            // Checked again under the lock Drop() takes: a re-pairing since the handshake must not leave this session alive.
+            if (Handshake.PeerFingerprint(tls) != trustedPeer()) return;
             _current?.Cancel(); // the newest connection wins: the old one is usually a dead leftover
             _current = cts;
         }
@@ -143,27 +145,50 @@ public sealed class ClientLink(X509Certificate2 identity, Func<(string[] Hosts, 
     public event Action<Connection>? Connected;
     public event Action? Disconnected;
 
+    readonly object _lock = new();
+    CancellationTokenSource? _current;
+
     public async Task RunAsync(CancellationToken ct)
     {
         while (!ct.IsCancellationRequested)
         {
-            if (peer() is { } target)
+            using (var cts = CancellationTokenSource.CreateLinkedTokenSource(ct))
             {
-                foreach (string host in target.Hosts)
-                {
-                    try
-                    {
-                        var connection = await ConnectAsync(host, port, target.Fingerprint, identity, ct);
-                        Connected?.Invoke(connection);
-                        try { await connection.RunAsync(ct); }
-                        finally { Disconnected?.Invoke(); }
-                        break;
-                    }
-                    catch (Exception e) when (e is IOException or OperationCanceledException) { }
-                }
+                // Registered before reading the peer, so Drop() always reaches an attempt that uses the old one.
+                lock (_lock) _current = cts;
+                try { await TryPeerAsync(cts.Token); }
+                finally { lock (_lock) _current = null; }
             }
             try { await Task.Delay(TimeSpan.FromSeconds(2), ct); }
             catch (OperationCanceledException) { }
+        }
+    }
+
+    /// <summary>End the current connection or attempt. Call after changing the paired laptop.</summary>
+    public void Drop()
+    {
+        lock (_lock) _current?.Cancel();
+    }
+
+    async Task TryPeerAsync(CancellationToken ct)
+    {
+        if (peer() is not { } target) return;
+        foreach (string host in target.Hosts)
+        {
+            try
+            {
+                var connection = await ConnectAsync(host, port, target.Fingerprint, identity, ct);
+                if (peer()?.Fingerprint != target.Fingerprint)
+                {
+                    await connection.CloseAsync();
+                    return;
+                }
+                Connected?.Invoke(connection);
+                try { await connection.RunAsync(ct); }
+                finally { Disconnected?.Invoke(); }
+                return;
+            }
+            catch (Exception e) when (e is IOException or OperationCanceledException) { }
         }
     }
 

@@ -67,6 +67,9 @@ public sealed class Connection(Stream stream)
         _signal.Release();
     }
 
+    /// <summary>Close a connection that was never run.</summary>
+    public ValueTask CloseAsync() => stream.DisposeAsync();
+
     /// <summary>Runs until the connection ends for any reason, then closes the stream.</summary>
     public async Task RunAsync(CancellationToken ct)
     {
