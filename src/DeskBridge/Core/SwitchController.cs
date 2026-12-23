@@ -30,6 +30,11 @@ public sealed class SwitchController(IHostPlatform platform, Action<Message> sen
     int _session;
     float _lastRatio = 0.5f;
     Point? _restoredTo;
+    double _carryX, _carryY; // movement too small to send yet
+
+    /// <summary>How fast the laptop's cursor moves compared to the PC's.</summary>
+    public double PointerSpeed { get; set; } = 1;
+    public bool BlockInFullscreen { get; set; } = true;
 
     public event Action<bool>? RemoteChanged;
 
@@ -79,7 +84,11 @@ public sealed class SwitchController(IHostPlatform platform, Action<Message> sen
             if (_remote)
             {
                 var pin = platform.PinPoint;
-                if (p != pin) send(new MouseMove(p.X - pin.X, p.Y - pin.Y));
+                _carryX += (p.X - pin.X) * PointerSpeed;
+                _carryY += (p.Y - pin.Y) * PointerSpeed;
+                int dx = (int)_carryX, dy = (int)_carryY;
+                (_carryX, _carryY) = (_carryX - dx, _carryY - dy);
+                if (dx != 0 || dy != 0) send(new MouseMove(dx, dy));
                 return true;
             }
 
@@ -91,9 +100,10 @@ public sealed class SwitchController(IHostPlatform platform, Action<Message> sen
             }
 
             if (!_connected || !EdgeMap.IsBeyond(_edgeScreen, _side, p) || _screens.Any(s => s.Contains(p))) return false;
-            if (_owners.Any(o => o.Key >= ButtonKey) || platform.IsFullscreenAppActive()) return false;
+            if (_owners.Any(o => o.Key >= ButtonKey) || (BlockInFullscreen && platform.IsFullscreenAppActive())) return false;
 
             _remote = true;
+            (_carryX, _carryY) = (0, 0);
             _lastRatio = EdgeMap.Ratio(_edgeScreen, _side, p);
             platform.PinCursor();
             send(new Enter(++_session, EdgeMap.Opposite(_side), _lastRatio));

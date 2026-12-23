@@ -36,13 +36,17 @@ abstract class TrayApp : ApplicationContext
         Menu.Items.Add(_status);
         Menu.Items.Add(new ToolStripSeparator());
         _tray = new NotifyIcon { ContextMenuStrip = Menu, Visible = true };
+        _tray.MouseDoubleClick += (_, e) => { if (e.Button == MouseButtons.Left) OnTrayDoubleClick(); };
         ShowStatus("연결 안 됨", false);
     }
+
+    protected abstract void OnTrayDoubleClick();
 
     /// <summary>Call at the end of the subclass constructor, after its own menu items.</summary>
     protected void AddCommonMenu()
     {
         var autoStart = new ToolStripMenuItem("윈도우 시작할 때 자동 실행") { Checked = AutoStart };
+        Menu.Opening += (_, _) => autoStart.Checked = AutoStart;
         autoStart.Click += (_, _) => autoStart.Checked = AutoStart = !AutoStart;
         Menu.Items.Add(autoStart);
         Menu.Items.Add("역할 바꾸기", null, (_, _) =>
@@ -79,7 +83,7 @@ abstract class TrayApp : ApplicationContext
 
     protected void Notify(string text) => _tray.ShowBalloonTip(5000, "Desk Bridge", text, ToolTipIcon.Info);
 
-    static bool AutoStart
+    protected static bool AutoStart
     {
         get
         {
@@ -124,7 +128,7 @@ sealed class PcApp : TrayApp
     readonly SwitchController _controller;
     readonly InputHook _hook;
     readonly ClientLink _link;
-    readonly ToolStripMenuItem _edges = new("노트북 위치");
+    SettingsForm? _settingsForm;
     EnterCodeForm? _form;
 
     public PcApp(Settings settings, X509Certificate2 identity) : base(settings, identity)
@@ -138,7 +142,7 @@ sealed class PcApp : TrayApp
         SystemEvents.DisplaySettingsChanged += OnDisplayChanged;
         SystemEvents.SessionSwitch += OnSessionSwitch;
 
-        Menu.Items.Add(_edges);
+        Menu.Items.Add("설정...", null, (_, _) => ShowSettings());
         Menu.Items.Add("노트북 등록...", null, (_, _) => ShowPairing());
         AddCommonMenu();
 
@@ -179,6 +183,21 @@ sealed class PcApp : TrayApp
         _form.Show();
     }
 
+    protected override void OnTrayDoubleClick() => ShowSettings();
+
+    void ShowSettings()
+    {
+        if (_settingsForm is { IsDisposed: false }) { _settingsForm.Activate(); return; }
+        _settingsForm = new SettingsForm(Settings, AutoStart, on => AutoStart = on, () =>
+        {
+            Settings.Save();
+            ApplyLayout();
+        });
+        ApplyLayout();
+        _settingsForm.Show();
+        _settingsForm.Activate();
+    }
+
     void OnDisplayChanged(object? sender, EventArgs e) => Ui.BeginInvoke(ApplyLayout);
 
     void OnSessionSwitch(object? sender, SessionSwitchEventArgs e)
@@ -194,30 +213,9 @@ sealed class PcApp : TrayApp
         var bounds = screens.Select(s => s.Bounds).ToArray();
         var edge = screens.FirstOrDefault(s => s.DeviceName == Settings.EdgeScreen) ?? screens.MinBy(s => s.Bounds.Top)!;
         _controller.SetLayout(bounds, edge.Bounds, Settings.Side);
-
-        _edges.DropDownItems.Clear();
-        foreach (var screen in screens.OrderBy(s => s.Bounds.Top).ThenBy(s => s.Bounds.Left))
-        {
-            foreach (var side in EdgeMap.FreeSides(bounds, screen.Bounds))
-            {
-                _edges.DropDownItems.Add(new ToolStripMenuItem($"{ScreenName(screen)} {SideName(side)}", null, (_, _) =>
-                {
-                    (Settings.EdgeScreen, Settings.Side) = (screen.DeviceName, side);
-                    Settings.Save();
-                    ApplyLayout();
-                }) { Checked = screen.DeviceName == edge.DeviceName && side == Settings.Side });
-            }
-        }
-    }
-
-    static string SideName(Side side) => side switch { Side.Left => "왼쪽", Side.Right => "오른쪽", Side.Top => "위", _ => "아래" };
-
-    static string ScreenName(Screen screen)
-    {
-        var (b, p) = (screen.Bounds, Screen.PrimaryScreen!.Bounds);
-        if (screen.Primary) return "주 모니터의";
-        string where = b.Bottom <= p.Top ? "위" : b.Top >= p.Bottom ? "아래" : b.Right <= p.Left ? "왼쪽" : "오른쪽";
-        return $"{where} 모니터({b.Width}x{b.Height})의";
+        _controller.PointerSpeed = Settings.PointerSpeed / 100.0;
+        _controller.BlockInFullscreen = Settings.BlockInFullscreen;
+        if (_settingsForm is { IsDisposed: false }) _settingsForm.ShowLayout(screens, Array.IndexOf(screens, edge));
     }
 
     protected override void ExitThreadCore()
@@ -265,6 +263,8 @@ sealed class LaptopApp : TrayApp
         Link = Task.Run(() => _link.RunAsync(Stop.Token));
         if (settings.PeerFingerprint is null) ShowPairing();
     }
+
+    protected override void OnTrayDoubleClick() => ShowPairing();
 
     void OnPaired(string fingerprint)
     {

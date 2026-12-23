@@ -21,6 +21,9 @@ public sealed class Settings
     public string? EdgeScreen { get; set; }
     [JsonConverter(typeof(JsonStringEnumConverter<Side>))]
     public Side Side { get; set; } = Side.Left;
+    /// <summary>Percent.</summary>
+    public int PointerSpeed { get; set; } = 100;
+    public bool BlockInFullscreen { get; set; } = true;
     /// <summary>The exe the firewall rule was made for.</summary>
     public string? FirewallExe { get; set; }
 
@@ -33,6 +36,7 @@ public sealed class Settings
             if (File.Exists(path)) settings = JsonSerializer.Deserialize<Settings>(File.ReadAllText(path)) ?? settings;
         }
         catch (JsonException) { } // damaged file: start over
+        settings.PointerSpeed = Math.Clamp(settings.PointerSpeed, 50, 200);
         settings._path = path;
         return settings;
     }

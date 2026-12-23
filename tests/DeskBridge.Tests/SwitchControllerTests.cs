@@ -162,6 +162,26 @@ public class SwitchControllerTests
     }
 
     [Fact]
+    public void Pointer_speed_scales_and_keeps_small_movements()
+    {
+        _c.PointerSpeed = 0.5;
+        Cross();
+        _c.OnMove(new(961, 540)); // half a pixel: nothing to send yet
+        Assert.Empty(_sent);
+        _c.OnMove(new(961, 540));
+        _c.OnMove(new(950, 560));
+        Assert.Equal([new MouseMove(1, 0), new MouseMove(-5, 10)], _sent);
+    }
+
+    [Fact]
+    public void Fullscreen_block_can_be_turned_off()
+    {
+        _platform.Fullscreen = true;
+        _c.BlockInFullscreen = false;
+        Assert.True(_c.OnMove(new(-3, -500)));
+    }
+
+    [Fact]
     public void Free_sides_exclude_the_shared_edge()
     {
         Rectangle[] all = [Lower, Upper];

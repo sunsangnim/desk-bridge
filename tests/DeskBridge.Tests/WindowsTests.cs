@@ -69,6 +69,21 @@ public class WindowsTests
     }
 
     [Fact]
+    public void Layout_picker_offers_every_free_edge_without_overlap()
+    {
+        var (screens, slots) = LayoutPicker.Arrange([new(0, 0, 1920, 1080), new(0, -1080, 1920, 1080)], new Size(420, 300));
+        Assert.Equal([(0, Side.Left), (0, Side.Right), (0, Side.Bottom), (1, Side.Left), (1, Side.Right), (1, Side.Top)],
+            slots.Select(s => (s.Screen, s.Side)));
+        var all = screens.Concat(slots.Select(s => s.Bounds)).ToArray();
+        var area = new RectangleF(0, 0, 420, 300);
+        for (int i = 0; i < all.Length; i++)
+        {
+            Assert.True(area.Contains(all[i]));
+            for (int j = i + 1; j < all.Length; j++) Assert.False(RectangleF.Inflate(all[i], -1, -1).IntersectsWith(all[j]));
+        }
+    }
+
+    [Fact]
     public void Settings_round_trip_and_survive_damage()
     {
         string dir = Directory.CreateTempSubdirectory("deskbridge-test").FullName;
