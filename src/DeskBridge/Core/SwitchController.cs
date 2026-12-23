@@ -6,7 +6,7 @@ public interface IHostPlatform
     Point PinPoint { get; }
     void PinCursor();
     void RestoreCursor(Point p);
-    bool IsFullscreenAppActive(bool exceptBrowsers);
+    bool IsFullscreenAppVisible(bool exceptBrowsers);
     void LockWorkstation();
 }
 
@@ -101,7 +101,7 @@ public sealed class SwitchController(IHostPlatform platform, Action<Message> sen
             }
 
             if (!_connected || !_laptop.Contains(p) || _screens.Any(s => s.Contains(p))) return false;
-            if (_owners.Any(o => o.Key >= ButtonKey) || (BlockInFullscreen && platform.IsFullscreenAppActive(AllowBrowserFullscreen))) return false;
+            if (_owners.Any(o => o.Key >= ButtonKey) || (BlockInFullscreen && platform.IsFullscreenAppVisible(AllowBrowserFullscreen))) return false;
 
             if (Placement.EntrySide(_screens, _laptop, p) is not { } side) return false;
 

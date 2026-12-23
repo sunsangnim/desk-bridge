@@ -96,9 +96,24 @@ public sealed unsafe class HostPlatform : IHostPlatform, IDisposable
         finally { Native.CloseHandle(process); }
     }
 
-    public bool IsFullscreenAppActive(bool exceptBrowsers)
+    /// <summary>
+    /// Whether any monitor shows a full-screen app. The active window alone is not enough:
+    /// a video keeps playing in full screen while the user clicks something on another monitor.
+    /// </summary>
+    public bool IsFullscreenAppVisible(bool exceptBrowsers)
     {
-        nint hwnd = Native.GetForegroundWindow();
+        if (IsFullscreen(Native.GetForegroundWindow(), exceptBrowsers)) return true;
+        foreach (var screen in Screen.AllScreens)
+        {
+            var b = screen.Bounds;
+            nint shown = Native.WindowFromPoint(new Point(b.X + b.Width / 2, b.Y + b.Height / 2));
+            if (IsFullscreen(Native.GetAncestor(shown, 2), exceptBrowsers)) return true; // 2: the top-level window
+        }
+        return false;
+    }
+
+    static bool IsFullscreen(nint hwnd, bool exceptBrowsers)
+    {
         if (hwnd == 0 || !Native.GetWindowRect(hwnd, out var r)) return false;
         if ((Native.GetWindowLongW(hwnd, -16) & 0x00C00000) == 0x00C00000) return false; // has a title bar
         char* buffer = stackalloc char[64];

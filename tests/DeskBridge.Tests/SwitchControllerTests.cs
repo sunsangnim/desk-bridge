@@ -15,7 +15,7 @@ public class SwitchControllerTests
         public Point PinPoint => new(960, 540);
         public void PinCursor() => Restored = null;
         public void RestoreCursor(Point p) => Restored = p;
-        public bool IsFullscreenAppActive(bool exceptBrowsers) => Fullscreen && !(exceptBrowsers && FullscreenIsBrowser);
+        public bool IsFullscreenAppVisible(bool exceptBrowsers) => Fullscreen && !(exceptBrowsers && FullscreenIsBrowser);
         public void LockWorkstation() => Locked = true;
     }
 
