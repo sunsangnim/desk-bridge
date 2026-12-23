@@ -27,7 +27,7 @@ static class Handshake
 }
 
 /// <summary>The laptop's side: waits for the paired PC, or for a PC that knows the pairing code.</summary>
-public sealed class HostLink(X509Certificate2 identity, string name, Func<string?> trustedPeer, Action<string> onPaired, IPAddress address, int port)
+public sealed class HostLink(X509Certificate2 identity, string name, Func<string?> trustedPeer, Action<string> onPaired, IPAddress address, int port, Func<string, bool>? wantsUpdate = null)
 {
     readonly TcpListener _listener = new(address, port);
     readonly SemaphoreSlim _handshakes = new(8), _sessions = new(1);
@@ -96,7 +96,7 @@ public sealed class HostLink(X509Certificate2 identity, string name, Func<string
         if (!hello.Pairing)
         {
             if (peer != trustedPeer()) return null;
-            await Connection.WriteFrameAsync(tls, new Welcome(), timeout.Token);
+            await Connection.WriteFrameAsync(tls, new Welcome(wantsUpdate?.Invoke(hello.Version) ?? false), timeout.Token);
             return tls;
         }
 
@@ -201,9 +201,9 @@ public sealed class ClientLink(X509Certificate2 identity, Func<(string[] Hosts, 
         try
         {
             if (Handshake.PeerFingerprint(tls) != fingerprint) throw new IOException("Not the paired laptop");
-            await Connection.WriteFrameAsync(tls, new Hello(false), timeout.Token);
-            if (await Connection.ReadFrameAsync(tls, Handshake.MaxFrame, timeout.Token) is not Welcome) throw new IOException("Unexpected reply");
-            return new Connection(tls);
+            await Connection.WriteFrameAsync(tls, new Hello(false, AppVersion.Text), timeout.Token);
+            if (await Connection.ReadFrameAsync(tls, Handshake.MaxFrame, timeout.Token) is not Welcome welcome) throw new IOException("Unexpected reply");
+            return new Connection(tls) { PeerWantsUpdate = welcome.WantsUpdate };
         }
         catch (Exception e)
         {

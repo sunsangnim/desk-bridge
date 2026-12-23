@@ -52,6 +52,11 @@ public sealed class Connection(Stream stream)
     (ClipKind Kind, int Id, byte[] Data, int Offset)? _clip;
     int _clipId;
 
+    Stream? _update; // the exe being sent to the laptop
+
+    /// <summary>The laptop asked for this PC's version when it connected.</summary>
+    public bool PeerWantsUpdate { get; init; }
+
     public event Action<Message>? Received;
     public event Action<ClipKind, byte[]>? ClipReceived;
 
@@ -75,6 +80,7 @@ public sealed class Connection(Stream stream)
                 _awake++;
                 if (value) _ = KeepAwakeLoop(_awake);
             }
+            _signal.Release(); // an update may have been waiting
         }
     }
 
@@ -124,6 +130,45 @@ public sealed class Connection(Stream stream)
         _signal.Release();
     }
 
+    /// <summary>Send a file at the lowest priority, and only while the laptop is not being controlled. Takes ownership of the stream.</summary>
+    public void SendUpdate(UpdateBegin begin, Stream file)
+    {
+        lock (_clipLock)
+        {
+            if (_closed || _update is not null)
+            {
+                file.Dispose();
+                return;
+            }
+            Send(begin);
+            _update = file;
+        }
+        _signal.Release();
+    }
+
+    UpdateChunk? NextUpdateChunk()
+    {
+        if (Volatile.Read(ref _awake) % 2 == 1) return null;
+        lock (_clipLock)
+        {
+            if (_update is null) return null;
+            var buffer = new byte[ChunkSize];
+            int read = _update.Read(buffer);
+            if (read > 0) return new UpdateChunk(read == buffer.Length ? buffer : buffer[..read]);
+            CloseUpdate();
+            return null;
+        }
+    }
+
+    void CloseUpdate()
+    {
+        lock (_clipLock)
+        {
+            _update?.Dispose();
+            _update = null;
+        }
+    }
+
     /// <summary>Close a connection that was never run.</summary>
     public ValueTask CloseAsync() => stream.DisposeAsync();
 
@@ -133,7 +178,8 @@ public sealed class Connection(Stream stream)
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         Task[] loops = [ReadLoop(cts.Token), WriteLoop(cts.Token), HeartbeatLoop(cts.Token)];
         await Task.WhenAny(loops);
-        _closed = true;
+        lock (_clipLock) _closed = true;
+        CloseUpdate();
         cts.Cancel();
         await stream.DisposeAsync();
         try { await Task.WhenAll(loops); }
@@ -166,6 +212,7 @@ public sealed class Connection(Stream stream)
             batch.SetLength(0);
             while (batch.Length < ChunkSize && _urgent.TryDequeue(out var message)) AppendFrame(batch, message);
             if (batch.Length == 0 && NextChunk() is { } chunk) AppendFrame(batch, chunk);
+            if (batch.Length == 0 && NextUpdateChunk() is { } update) AppendFrame(batch, update);
             if (batch.Length == 0)
             {
                 await _signal.WaitAsync(ct);

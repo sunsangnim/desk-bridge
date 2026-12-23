@@ -19,6 +19,9 @@ public sealed class InputReceiver(IInjector injector, Func<Rectangle> bounds, Ac
     int _session;
     Side _side;
 
+    /// <summary>The PC is controlling this laptop right now.</summary>
+    public bool IsActive { get { lock (_lock) return _active; } }
+
     public void Handle(Message message)
     {
         lock (_lock)

@@ -1,5 +1,6 @@
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
+using DeskBridge.Core;
 using DeskBridge.Net;
 
 namespace DeskBridge.App;
@@ -220,7 +221,8 @@ public sealed class LaptopForm : StackForm
         var card = AddCard();
         AddToggle(card, "윈도우 시작할 때 자동 실행", "로그인하면 컴퓨터와 자동으로 연결돼요", autoStart, setAutoStart);
         AddButton(card, "컴퓨터 등록 코드 보기", pair);
-        AddText("노트북 위치와 마우스 속도는 컴퓨터의 Desk Bridge에서 바꿔요.", muted: true);
+        AddText("노트북 위치와 마우스 속도는 컴퓨터의 Desk Bridge에서 바꿔요.", muted: true, gap: 4);
+        AddText($"버전 {AppVersion.Text}  ·  컴퓨터와 연결되면 자동으로 업데이트돼요.", muted: true);
         Finish();
     }
 

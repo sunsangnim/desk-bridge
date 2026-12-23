@@ -72,4 +72,23 @@ public class LatencyTests
         Assert.InRange(awake.Count, 20, 80);
         Assert.InRange(idle.Count, 1, 4);
     }
+
+    [Fact]
+    public async Task Update_waits_while_the_laptop_is_being_controlled()
+    {
+        int whileControlling = -1;
+        var file = new MemoryStream(new byte[100_000]);
+        var sent = await Record(async c =>
+        {
+            c.KeepAwake = true;
+            c.SendUpdate(new UpdateBegin("9.0.0", file.Length, new byte[32]), file);
+            await Task.Delay(200);
+            whileControlling = (int)file.Position;
+            c.KeepAwake = false;
+            await Task.Delay(200);
+        });
+        Assert.Equal(0, whileControlling);
+        Assert.Equal(100_000, sent.OfType<UpdateChunk>().Sum(u => u.Data.Length));
+        Assert.True(sent.FindIndex(m => m is UpdateBegin) < sent.FindIndex(m => m is UpdateChunk));
+    }
 }

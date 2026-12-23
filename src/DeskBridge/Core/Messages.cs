@@ -11,8 +11,8 @@ public abstract record Message
         switch (this)
         {
             case Heartbeat: w.Write((byte)1); break;
-            case Hello m: w.Write((byte)2); w.Write(m.Pairing); break;
-            case Welcome: w.Write((byte)3); break;
+            case Hello m: w.Write((byte)2); w.Write(m.Pairing); w.Write(m.Version); break;
+            case Welcome m: w.Write((byte)3); w.Write(m.WantsUpdate); break;
             case Enter m: w.Write((byte)4); w.Write(m.Session); w.Write((byte)m.Side); w.Write(m.Ratio); break;
             case Leave m: w.Write((byte)5); w.Write(m.Session); w.Write(m.Ratio); break;
             case MouseMove m: w.Write((byte)6); w.Write(m.Dx); w.Write(m.Dy); break;
@@ -25,6 +25,8 @@ public abstract record Message
                 w.Write(m.Data.Length); w.Write(m.Data);
                 break;
             case PairProof m: w.Write((byte)12); w.Write(m.Proof.Length); w.Write(m.Proof); w.Write(m.Name); break;
+            case UpdateBegin m: w.Write((byte)13); w.Write(m.Version); w.Write(m.Length); w.Write(m.Sha256.Length); w.Write(m.Sha256); break;
+            case UpdateChunk m: w.Write((byte)14); w.Write(m.Data.Length); w.Write(m.Data); break;
             default: throw new InvalidOperationException(GetType().Name);
         }
         w.Flush();
@@ -40,8 +42,8 @@ public abstract record Message
             return r.ReadByte() switch
             {
                 1 => new Heartbeat(),
-                2 => new Hello(r.ReadBoolean()),
-                3 => new Welcome(),
+                2 => new Hello(r.ReadBoolean(), HasMore(r) ? r.ReadString() : ""),
+                3 => new Welcome(HasMore(r) && r.ReadBoolean()),
                 4 => new Enter(r.ReadInt32(), (Side)r.ReadByte(), r.ReadSingle()),
                 5 => new Leave(r.ReadInt32(), r.ReadSingle()),
                 6 => new MouseMove(r.ReadInt32(), r.ReadInt32()),
@@ -51,6 +53,8 @@ public abstract record Message
                 10 => new ReleaseAll(),
                 11 => new ClipChunk((ClipKind)r.ReadByte(), r.ReadInt32(), r.ReadInt32(), r.ReadInt32(), ReadBytes(r)),
                 12 => new PairProof(ReadBytes(r), r.ReadString()),
+                13 => new UpdateBegin(r.ReadString(), r.ReadInt64(), ReadBytes(r)),
+                14 => new UpdateChunk(ReadBytes(r)),
                 var type => throw new InvalidDataException($"Unknown message type {type}"),
             };
         }
@@ -59,6 +63,9 @@ public abstract record Message
             throw new InvalidDataException("Malformed message", e);
         }
     }
+
+    // Fields added after 0.4.0 are optional, and older versions ignore them. That keeps mixed versions connected.
+    static bool HasMore(BinaryReader r) => r.BaseStream.Position < r.BaseStream.Length;
 
     static byte[] ReadBytes(BinaryReader r)
     {
@@ -69,8 +76,11 @@ public abstract record Message
 }
 
 public sealed record Heartbeat : Message;
-public sealed record Hello(bool Pairing) : Message;
-public sealed record Welcome : Message;
+public sealed record Hello(bool Pairing, string Version = "") : Message;
+/// <param name="WantsUpdate">The laptop is older and can take the PC's version. Only then may update messages be sent.</param>
+public sealed record Welcome(bool WantsUpdate = false) : Message;
+public sealed record UpdateBegin(string Version, long Length, byte[] Sha256) : Message;
+public sealed record UpdateChunk(byte[] Data) : Message;
 /// <summary>PC to laptop: input now goes to the laptop, starting from the given side.</summary>
 public sealed record Enter(int Session, Side Side, float Ratio) : Message;
 /// <summary>Laptop to PC: the cursor went back over the edge.</summary>

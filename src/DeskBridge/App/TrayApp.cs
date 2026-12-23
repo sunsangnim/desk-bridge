@@ -163,6 +163,10 @@ sealed class PcApp : TrayApp
             c.Received += m => { if (m is Leave leave) _controller.OnPeerLeave(leave.Session, leave.Ratio); };
             OnConnected(c);
             _controller.SetConnected(true);
+            if (c.PeerWantsUpdate) _ = Task.Run(() =>
+            {
+                if (Updater.Offer(c, Environment.ProcessPath!)) Ui.BeginInvoke(() => Notify("노트북을 새 버전으로 업데이트하고 있어요. 끝나면 잠깐 끊겼다가 다시 연결돼요."));
+            });
         };
         _link.Disconnected += () =>
         {
@@ -262,27 +266,37 @@ sealed class LaptopApp : TrayApp
 {
     readonly HostLink _link;
     readonly InputReceiver _receiver;
+    readonly UpdateReceiver _update;
     ShowCodeForm? _form;
     LaptopForm? _window;
+    volatile string? _failedUpdate; // tried again only after a restart
+    volatile bool _installing;
 
     public LaptopApp(Settings settings, X509Certificate2 identity) : base(settings, identity)
     {
         Menu.Items.Add("열기", null, (_, _) => ShowWindow());
         Menu.Items.Add("컴퓨터 등록...", null, (_, _) => ShowPairing());
         AddCommonMenu();
-        AllowThroughFirewall(); // before listening, or Windows shows its own, more confusing prompt
+        if (!Program.Testing) AllowThroughFirewall(); // before listening, or Windows shows its own, more confusing prompt
 
         _receiver = new InputReceiver(new Injector(), () => SystemInformation.VirtualScreen, m => Current?.Send(m));
+        _update = new UpdateReceiver(Environment.ProcessPath!, WantsUpdate, (version, file) => _ = Task.Run(() => Install(version, file)), version =>
+        {
+            _failedUpdate = version;
+            Ui.BeginInvoke(() => Notify("업데이트를 받지 못해서 지금 버전을 그대로 써요."));
+        });
         _link = new HostLink(identity, Environment.MachineName, () => Settings.PeerFingerprint,
-            fingerprint => Ui.Invoke(() => OnPaired(fingerprint)), IPAddress.Any, settings.Port);
+            fingerprint => Ui.Invoke(() => OnPaired(fingerprint)), Program.Testing ? IPAddress.Loopback : IPAddress.Any, settings.Port, WantsUpdate);
         _link.Connected += c =>
         {
             c.Received += _receiver.Handle;
+            c.Received += _update.Handle;
             OnConnected(c);
         };
         _link.Disconnected += () =>
         {
             _receiver.Reset();
+            _update.Reset();
             OnDisconnected();
         };
         try { _link.Start(); }
@@ -293,6 +307,30 @@ sealed class LaptopApp : TrayApp
         }
         Link = Task.Run(() => _link.RunAsync(Stop.Token));
         if (settings.PeerFingerprint is null) ShowPairing();
+
+        if (Program.AfterUpdate) Notify($"{AppVersion.Text} 버전으로 업데이트했어요.");
+        _ = Task.Run(() => Updater.CleanUp(Environment.ProcessPath!));
+    }
+
+    bool WantsUpdate(string version) => !_installing && Updater.IsWanted(version, AppVersion.Text, _failedUpdate);
+
+    void Install(string version, string file)
+    {
+        _installing = true;
+        string exe = Environment.ProcessPath!;
+        while (_receiver.IsActive) Thread.Sleep(500); // not in the middle of someone's work
+        if (!Updater.Swap(exe, file, f => Updater.SelfTest(f, version, Program.DataArgs)))
+        {
+            _failedUpdate = version;
+            _installing = false;
+            Ui.BeginInvoke(() => Notify("새 버전이 이 노트북에서 실행되지 않아서 지금 버전을 그대로 써요."));
+            return;
+        }
+        Ui.BeginInvoke(() =>
+        {
+            Process.Start(new ProcessStartInfo(exe, [Updater.AfterUpdateArg, .. Program.DataArgs]) { UseShellExecute = false })?.Dispose();
+            ExitThread(); // the new copy waits for this one to finish
+        });
     }
 
     protected override void OnTrayDoubleClick() => ShowWindow();
