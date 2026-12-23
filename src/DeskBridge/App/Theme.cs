@@ -39,6 +39,14 @@ public sealed record Theme(bool Dark, Color Window, Color Card, Color Border, Co
 
     [DllImport("dwmapi")] static extern int DwmSetWindowAttribute(nint hwnd, int attribute, ref int value, int size);
 
+    [DllImport("uxtheme", CharSet = CharSet.Unicode)] static extern int SetWindowTheme(nint hwnd, string app, string? ids);
+
+    /// <summary>Dark scroll bars in dark mode.</summary>
+    public void ApplyScrollBars(Control control)
+    {
+        if (Dark) control.HandleCreated += (_, _) => _ = SetWindowTheme(control.Handle, "DarkMode_Explorer", null);
+    }
+
     public void ApplyTitleBar(Form form)
     {
         int dark = Dark ? 1 : 0;

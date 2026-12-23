@@ -27,6 +27,9 @@ public sealed class Settings
     /// <summary>Percent.</summary>
     public int PointerSpeed { get; set; } = 100;
     public bool BlockInFullscreen { get; set; } = true;
+    public bool CheckForUpdates { get; set; } = true;
+    /// <summary>The release the user chose not to be asked about again.</summary>
+    public string? SkippedVersion { get; set; }
     /// <summary>The exe the firewall rule was made for.</summary>
     public string? FirewallExe { get; set; }
 

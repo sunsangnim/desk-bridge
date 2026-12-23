@@ -44,6 +44,13 @@ abstract class TrayApp : ApplicationContext
 
     protected abstract void OnTrayDoubleClick();
 
+    /// <summary>Start the exe that is now in our place and leave. The new copy waits for this one to finish.</summary>
+    protected void Restart()
+    {
+        Process.Start(new ProcessStartInfo(Environment.ProcessPath!, [Updater.AfterUpdateArg, .. Program.DataArgs]) { UseShellExecute = false })?.Dispose();
+        ExitThread();
+    }
+
     /// <summary>Call at the end of the subclass constructor, after its own menu items.</summary>
     protected void AddCommonMenu()
     {
@@ -135,6 +142,8 @@ sealed class PcApp : TrayApp
     readonly InputHook _hook;
     readonly ClientLink _link;
     SettingsForm? _settingsForm;
+    readonly ReleaseChecker _releases = new();
+    UpdateForm? _updateForm;
     EnterCodeForm? _form;
 
     public PcApp(Settings settings, X509Certificate2 identity) : base(settings, identity)
@@ -154,6 +163,7 @@ sealed class PcApp : TrayApp
 
         Menu.Items.Add("열기", null, (_, _) => ShowSettings());
         Menu.Items.Add("노트북 등록...", null, (_, _) => ShowPairing());
+        Menu.Items.Add("업데이트 확인", null, async (_, _) => await CheckForUpdate(asked: true));
         AddCommonMenu();
 
         _hook = new InputHook(_controller);
@@ -175,6 +185,59 @@ sealed class PcApp : TrayApp
         };
         Link = Task.Run(() => _link.RunAsync(Stop.Token));
         if (settings.PeerFingerprint is null) ShowPairing();
+
+        if (Program.AfterUpdate) Notify($"{AppVersion.Text} 버전으로 업데이트했어요.");
+        _ = Task.Run(async () =>
+        {
+            Updater.CleanUp(Environment.ProcessPath!);
+            try
+            {
+                await Task.Delay(TimeSpan.FromSeconds(30), Stop.Token); // let sign-in and Wi-Fi settle
+                using var daily = new PeriodicTimer(TimeSpan.FromDays(1));
+                do
+                {
+                    if (Settings.CheckForUpdates) Ui.BeginInvoke(async () => await CheckForUpdate(asked: false));
+                }
+                while (await daily.WaitForNextTickAsync(Stop.Token));
+            }
+            catch (OperationCanceledException) { }
+        });
+    }
+
+    async Task CheckForUpdate(bool asked)
+    {
+        var release = await _releases.FindNewerAsync(AppVersion.Text, Stop.Token);
+        if (Stop.IsCancellationRequested) return;
+        if (release is null)
+        {
+            if (asked) Notify($"새 버전을 찾지 못했어요. 지금 버전은 {AppVersion.Text}이에요.");
+            return;
+        }
+        if (!asked && release.Version == Settings.SkippedVersion) return;
+        if (_updateForm is { IsDisposed: false }) { _updateForm.Activate(); return; }
+        _updateForm = new UpdateForm(release, (progress, ct) => Install(release, progress, ct), () =>
+        {
+            Settings.SkippedVersion = release.Version;
+            Settings.Save();
+        });
+        _updateForm.Show();
+    }
+
+    async Task<string?> Install(Release release, Action<int> progress, CancellationToken ct)
+    {
+        string exe = Environment.ProcessPath!;
+        var result = await Task.Run(async () =>
+        {
+            if (await _releases.DownloadAsync(release, exe, progress, ct) is not { } file) return "받지 못했어요. 인터넷 연결을 확인하고 다시 시도해 주세요.";
+            if (ct.IsCancellationRequested)
+            {
+                Updater.TryDelete(file);
+                return "취소했어요.";
+            }
+            return Updater.Swap(exe, file, f => Updater.SelfTest(f, release.Version, Program.DataArgs)) ? null : "새 버전이 이 컴퓨터에서 실행되지 않아서 지금 버전을 그대로 써요.";
+        });
+        if (result is null) Restart();
+        return result;
     }
 
     (string[], string)? Peer()
@@ -326,11 +389,7 @@ sealed class LaptopApp : TrayApp
             Ui.BeginInvoke(() => Notify("새 버전이 이 노트북에서 실행되지 않아서 지금 버전을 그대로 써요."));
             return;
         }
-        Ui.BeginInvoke(() =>
-        {
-            Process.Start(new ProcessStartInfo(exe, [Updater.AfterUpdateArg, .. Program.DataArgs]) { UseShellExecute = false })?.Dispose();
-            ExitThread(); // the new copy waits for this one to finish
-        });
+        Ui.BeginInvoke(Restart);
     }
 
     protected override void OnTrayDoubleClick() => ShowWindow();

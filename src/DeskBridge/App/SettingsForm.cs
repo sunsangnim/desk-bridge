@@ -34,6 +34,11 @@ public sealed class SettingsForm : StackForm
             apply();
         });
         AddToggle(behavior, "윈도우 시작할 때 자동 실행", "노트북이 켜지면 알아서 연결돼요", autoStart, setAutoStart);
+        AddToggle(behavior, "새 버전이 나오면 알려주기", "하루에 한 번 깃허브에서 확인해요", settings.CheckForUpdates, on =>
+        {
+            settings.CheckForUpdates = on;
+            settings.Save();
+        });
 
         AddButton(null, "다른 노트북 등록", pair);
         AddText($"Ctrl+Alt+Home을 누르면 언제든 컴퓨터로 돌아와요.  ·  버전 {AppVersion.Text}", muted: true);
