@@ -74,17 +74,15 @@ public sealed class StatusHeader : Control
 public sealed class ToggleRow : CheckBox
 {
     readonly Theme _theme;
-    readonly string _detail;
     bool _hover;
 
-    public ToggleRow(Theme theme, string text, string detail, bool on)
+    public ToggleRow(Theme theme, string text, bool on)
     {
-        (_theme, _detail) = (theme, detail);
+        _theme = theme;
         Text = AccessibleName = text;
-        AccessibleDescription = detail;
         Checked = on;
         AutoSize = false;
-        Size = new Size(StackForm.CardWidth, 46);
+        Size = new Size(StackForm.CardWidth, 32);
         Cursor = Cursors.Hand;
         SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
     }
@@ -97,9 +95,7 @@ public sealed class ToggleRow : CheckBox
         var g = e.Graphics;
         g.Clear(_theme.Card);
         int w = LogicalToDeviceUnits(40), h = LogicalToDeviceUnits(20), textWidth = Width - w - LogicalToDeviceUnits(16);
-        TextRenderer.DrawText(g, Text, Font, new Rectangle(0, 0, textWidth, Height / 2), _theme.Text, Draw.Line);
-        using (var small = new Font(Font.FontFamily, Font.Size - 1))
-            TextRenderer.DrawText(g, _detail, small, new Rectangle(0, Height / 2, textWidth, Height / 2), _theme.Muted, Draw.Line);
+        TextRenderer.DrawText(g, Text, Font, new Rectangle(0, 0, textWidth, Height), _theme.Text, Draw.Line);
 
         var track = new RectangleF(Width - w - 1.5f, (Height - h) / 2f, w, h);
         float knob = h * (_hover ? 0.7f : 0.6f), inset = (h - knob) / 2;

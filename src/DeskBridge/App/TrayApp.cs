@@ -388,7 +388,6 @@ sealed class PcApp : TrayApp
         _controller.SetLayout(bounds, laptop);
         _controller.PointerSpeed = Settings.PointerSpeed / 100.0;
         _controller.BlockInFullscreen = Settings.BlockInFullscreen;
-        _controller.AllowBrowserFullscreen = Settings.AllowBrowserFullscreen;
         if (_settingsForm is { IsDisposed: false }) _settingsForm.ShowLayout(bounds, Array.FindIndex(screens, s => s.Primary), laptop);
     }
 

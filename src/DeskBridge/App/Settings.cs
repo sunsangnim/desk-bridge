@@ -27,8 +27,6 @@ public sealed class Settings
     /// <summary>Percent.</summary>
     public int PointerSpeed { get; set; } = 100;
     public bool BlockInFullscreen { get; set; } = true;
-    /// <summary>Lets the mouse cross while a browser is in full screen, for watching a video beside the laptop.</summary>
-    public bool AllowBrowserFullscreen { get; set; } = true;
     public bool CheckForUpdates { get; set; } = true;
     /// <summary>The release the user chose not to be asked about again.</summary>
     public string? SkippedVersion { get; set; }

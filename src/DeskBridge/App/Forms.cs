@@ -74,9 +74,9 @@ public abstract class StackForm : Form
         return button;
     }
 
-    protected ToggleRow AddToggle(Card card, string text, string detail, bool on, Action<bool> changed)
+    protected ToggleRow AddToggle(Card card, string text, bool on, Action<bool> changed)
     {
-        var row = Add(new ToggleRow(Theme, text, detail, on), card);
+        var row = Add(new ToggleRow(Theme, text, on), card);
         row.CheckedChanged += (_, _) => changed(row.Checked);
         return row;
     }
@@ -219,7 +219,7 @@ public sealed class LaptopForm : StackForm
     {
         _header = AddHeader();
         var card = AddCard();
-        AddToggle(card, "윈도우 시작할 때 자동 실행", "로그인하면 컴퓨터와 자동으로 연결돼요", autoStart, setAutoStart);
+        AddToggle(card, "윈도우 시작할 때 자동 실행", autoStart, setAutoStart);
         AddButton(card, "컴퓨터 등록 코드 보기", pair);
         AddText("노트북 위치와 마우스 속도는 컴퓨터의 Desk Bridge에서 바꿔요.", muted: true, gap: 4);
         AddText($"버전 {AppVersion.Text}  ·  컴퓨터와 연결되면 자동으로 업데이트돼요.", muted: true);

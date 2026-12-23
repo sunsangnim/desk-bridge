@@ -79,40 +79,23 @@ public sealed unsafe class HostPlatform : IHostPlatform, IDisposable
         _hider.Visible = _pinned;
     }
 
-    public static bool IsBrowser(string? exe) => Path.GetFileNameWithoutExtension(exe)?.ToLowerInvariant()
-        is "chrome" or "msedge" or "firefox" or "whale" or "brave" or "opera" or "vivaldi";
-
-    /// <summary>The exe of a process, or null when Windows will not say.</summary>
-    public static string? ProcessPath(uint id)
-    {
-        nint process = Native.OpenProcess(0x1000, false, id); // PROCESS_QUERY_LIMITED_INFORMATION
-        if (process == 0) return null;
-        try
-        {
-            char* buffer = stackalloc char[1024];
-            int length = 1024;
-            return Native.QueryFullProcessImageNameW(process, 0, buffer, ref length) ? new string(buffer, 0, length) : null;
-        }
-        finally { Native.CloseHandle(process); }
-    }
-
     /// <summary>
     /// Whether any monitor shows a full-screen app. The active window alone is not enough:
     /// a video keeps playing in full screen while the user clicks something on another monitor.
     /// </summary>
-    public bool IsFullscreenAppVisible(bool exceptBrowsers)
+    public bool IsFullscreenAppVisible()
     {
-        if (IsFullscreen(Native.GetForegroundWindow(), exceptBrowsers)) return true;
+        if (IsFullscreen(Native.GetForegroundWindow())) return true;
         foreach (var screen in Screen.AllScreens)
         {
             var b = screen.Bounds;
             nint shown = Native.WindowFromPoint(new Point(b.X + b.Width / 2, b.Y + b.Height / 2));
-            if (IsFullscreen(Native.GetAncestor(shown, 2), exceptBrowsers)) return true; // 2: the top-level window
+            if (IsFullscreen(Native.GetAncestor(shown, 2))) return true; // 2: the top-level window
         }
         return false;
     }
 
-    static bool IsFullscreen(nint hwnd, bool exceptBrowsers)
+    static bool IsFullscreen(nint hwnd)
     {
         if (hwnd == 0 || !Native.GetWindowRect(hwnd, out var r)) return false;
         if ((Native.GetWindowLongW(hwnd, -16) & 0x00C00000) == 0x00C00000) return false; // has a title bar
@@ -120,10 +103,7 @@ public sealed unsafe class HostPlatform : IHostPlatform, IDisposable
         string name = new(buffer, 0, Native.GetClassNameW(hwnd, buffer, 64));
         if (name is "Progman" or "WorkerW") return false; // the desktop itself
         var screen = Screen.FromHandle(hwnd).Bounds;
-        if (!Rectangle.FromLTRB(r.Left, r.Top, r.Right, r.Bottom).Contains(screen)) return false;
-        if (!exceptBrowsers) return true;
-        Native.GetWindowThreadProcessId(hwnd, out uint id);
-        return !IsBrowser(ProcessPath(id));
+        return Rectangle.FromLTRB(r.Left, r.Top, r.Right, r.Bottom).Contains(screen);
     }
 
     public void LockWorkstation() => Native.LockWorkStation();

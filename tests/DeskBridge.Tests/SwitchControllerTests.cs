@@ -10,12 +10,12 @@ public class SwitchControllerTests
 
     sealed class Platform : IHostPlatform
     {
-        public bool Fullscreen, FullscreenIsBrowser, Locked;
+        public bool Fullscreen, Locked;
         public Point? Restored;
         public Point PinPoint => new(960, 540);
         public void PinCursor() => Restored = null;
         public void RestoreCursor(Point p) => Restored = p;
-        public bool IsFullscreenAppVisible(bool exceptBrowsers) => Fullscreen && !(exceptBrowsers && FullscreenIsBrowser);
+        public bool IsFullscreenAppVisible() => Fullscreen;
         public void LockWorkstation() => Locked = true;
     }
 
@@ -178,18 +178,6 @@ public class SwitchControllerTests
     {
         _platform.Fullscreen = true;
         _c.BlockInFullscreen = false;
-        Assert.True(_c.OnMove(new(-3, -500)));
-    }
-
-    [Fact]
-    public void Crosses_beside_a_fullscreen_browser_but_not_a_game_unless_turned_off()
-    {
-        _platform.Fullscreen = true;
-        Assert.False(_c.OnMove(new(-3, -500)));
-        _platform.FullscreenIsBrowser = true;
-        _c.AllowBrowserFullscreen = false;
-        Assert.False(_c.OnMove(new(-3, -500)));
-        _c.AllowBrowserFullscreen = true;
         Assert.True(_c.OnMove(new(-3, -500)));
     }
 }

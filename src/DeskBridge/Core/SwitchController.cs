@@ -6,7 +6,7 @@ public interface IHostPlatform
     Point PinPoint { get; }
     void PinCursor();
     void RestoreCursor(Point p);
-    bool IsFullscreenAppVisible(bool exceptBrowsers);
+    bool IsFullscreenAppVisible();
     void LockWorkstation();
 }
 
@@ -35,7 +35,6 @@ public sealed class SwitchController(IHostPlatform platform, Action<Message> sen
     /// <summary>How fast the laptop's cursor moves compared to the PC's.</summary>
     public double PointerSpeed { get; set; } = 1;
     public bool BlockInFullscreen { get; set; } = true;
-    public bool AllowBrowserFullscreen { get; set; } = true;
 
     public event Action<bool>? RemoteChanged;
 
@@ -101,7 +100,7 @@ public sealed class SwitchController(IHostPlatform platform, Action<Message> sen
             }
 
             if (!_connected || !_laptop.Contains(p) || _screens.Any(s => s.Contains(p))) return false;
-            if (_owners.Any(o => o.Key >= ButtonKey) || (BlockInFullscreen && platform.IsFullscreenAppVisible(AllowBrowserFullscreen))) return false;
+            if (_owners.Any(o => o.Key >= ButtonKey) || (BlockInFullscreen && platform.IsFullscreenAppVisible())) return false;
 
             if (Placement.EntrySide(_screens, _laptop, p) is not { } side) return false;
 
