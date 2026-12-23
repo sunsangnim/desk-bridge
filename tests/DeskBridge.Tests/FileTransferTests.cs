@@ -201,6 +201,17 @@ public sealed class FileTransferTests : IDisposable
     }
 
     [Fact]
+    public void A_download_mark_is_kept_even_when_it_cannot_be_read()
+    {
+        string file = Write("a.exe", [1]);
+        Assert.False(FileOffer.IsFromInternet(file));
+        File.WriteAllText(file + ":Zone.Identifier", "[ZoneTransfer]\r\nZoneId=3\r\n");
+        Assert.True(FileOffer.IsFromInternet(file));
+        using var locked = new FileStream(file + ":Zone.Identifier", FileMode.Open, FileAccess.Read, FileShare.None);
+        Assert.True(FileOffer.IsFromInternet(file));
+    }
+
+    [Fact]
     public void Missing_files_are_explained()
     {
         Assert.Throws<FileOfferException>(() => FileOffer.Scan([Path.Combine(Source, "none.txt")]));

@@ -3,6 +3,11 @@ using DeskBridge.Net;
 
 namespace DeskBridge.Tests;
 
+/// <summary>Runs alone: on a small CI machine, other tests delay the timers these depend on.</summary>
+[CollectionDefinition(nameof(LatencyTests), DisableParallelization = true)]
+public class RunsAlone;
+
+[Collection(nameof(LatencyTests))]
 public class LatencyTests
 {
     /// <summary>Records what is written, and never has anything to read.</summary>

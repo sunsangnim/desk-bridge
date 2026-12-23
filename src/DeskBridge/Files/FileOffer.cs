@@ -97,9 +97,11 @@ public sealed class FileOffer
     }
 
     // Windows keeps "downloaded from the internet" beside the file. Losing it would silence SmartScreen on the other device.
-    static bool IsFromInternet(string path)
+    public static bool IsFromInternet(string path)
     {
+        const int SharingViolation = unchecked((int)0x80070020);
         try { return File.ReadAllText(path + ":Zone.Identifier") is var zone && (zone.Contains("ZoneId=3") || zone.Contains("ZoneId=4")); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or NotSupportedException) { return false; }
+        catch (Exception e) when (e is UnauthorizedAccessException || e.HResult == SharingViolation) { return true; } // there is a mark, but it cannot be read
+        catch (Exception e) when (e is IOException or NotSupportedException) { return false; } // no mark, or a disk without them
     }
 }
