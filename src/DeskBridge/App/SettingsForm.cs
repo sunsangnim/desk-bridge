@@ -8,7 +8,7 @@ public sealed class SettingsForm : StackForm
     readonly StatusHeader _header;
     readonly LayoutPicker _picker;
 
-    public SettingsForm(Settings settings, bool autoStart, Action<bool> setAutoStart, Action apply, Action pair) : base("Desk Bridge")
+    public SettingsForm(Settings settings, bool autoStart, Action<bool> setAutoStart, Action apply, Action pair, Action<ThemeMode> setMode) : base("Desk Bridge")
     {
         _header = AddHeader();
 
@@ -38,6 +38,7 @@ public sealed class SettingsForm : StackForm
             settings.CheckForUpdates = on;
             settings.Save();
         });
+        AddThemeChoice(behavior, settings.Theme, setMode);
 
         AddButton(null, "다른 노트북 등록", pair);
         AddText($"Ctrl+Alt+Home을 누르면 언제든 컴퓨터로 돌아와요.  ·  버전 {AppVersion.Text}", muted: true, size: 9.5f);

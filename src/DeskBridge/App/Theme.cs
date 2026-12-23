@@ -4,6 +4,8 @@ using Microsoft.Win32;
 
 namespace DeskBridge.App;
 
+public enum ThemeMode { System, Light, Dark }
+
 /// <summary>Colors for the light or dark app mode chosen in Windows.</summary>
 public sealed record Theme(bool Dark, Color Window, Color Card, Color Border, Color Text, Color Muted, Color Accent, Color OnAccent, Color Inset, Color Screen, Color OnScreen, Color Error)
 {
@@ -13,6 +15,9 @@ public sealed record Theme(bool Dark, Color Window, Color Card, Color Border, Co
         Hex(0x51D9C2), Hex(0x062E2C), Hex(0x18212A), Hex(0x415D76), Color.White, Hex(0xFF8A80));
 
     static Theme? _forced;
+
+    /// <summary>The user's choice. System follows the app mode set in Windows.</summary>
+    public static ThemeMode Mode { get; set; }
 
     /// <summary>Read when a window opens. Set only by tests.</summary>
     public static Theme Current
@@ -28,6 +33,7 @@ public sealed record Theme(bool Dark, Color Window, Color Card, Color Border, Co
             return new(false, SystemColors.Window, SystemColors.Window, SystemColors.WindowText, SystemColors.WindowText, SystemColors.WindowText,
                 SystemColors.Highlight, SystemColors.HighlightText, SystemColors.Window, SystemColors.WindowText, SystemColors.Window, SystemColors.WindowText);
         }
+        if (Mode != ThemeMode.System) return Mode == ThemeMode.Dark ? DarkMode : Light;
         using var key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
         return key?.GetValue("AppsUseLightTheme") is 0 ? DarkMode : Light;
     }

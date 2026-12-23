@@ -188,6 +188,14 @@ abstract class TrayApp : ApplicationContext
     /// <summary>Update the open window, if any. Runs on the UI thread.</summary>
     protected virtual void StatusChanged() { }
 
+    /// <param name="reopen">Makes the window again in the new colors. Runs after the click that chose them is done.</param>
+    protected void SetTheme(ThemeMode mode, Action reopen)
+    {
+        Settings.Theme = Theme.Mode = mode;
+        Settings.Save();
+        Ui.BeginInvoke(reopen);
+    }
+
     protected void Notify(string text)
     {
         if (!Program.Testing) _tray.ShowBalloonTip(5000, "Desk Bridge", text, ToolTipIcon.Info); // tests run on a desktop in use
@@ -373,13 +381,20 @@ sealed class PcApp : TrayApp
     void ShowSettings()
     {
         if (_settingsForm is { IsDisposed: false }) { _settingsForm.Activate(); return; }
+        OpenSettings();
+    }
+
+    void OpenSettings()
+    {
+        var old = _settingsForm;
         _settingsForm = new SettingsForm(Settings, AutoStart, on => AutoStart = on, () =>
         {
             Settings.Save();
             ApplyLayout();
-        }, ShowPairing);
+        }, ShowPairing, mode => SetTheme(mode, OpenSettings));
         ApplyLayout();
         StatusChanged();
+        if (old is { IsDisposed: false }) { _settingsForm.Replace(old); return; }
         _settingsForm.Show();
         _settingsForm.Activate();
     }
@@ -509,8 +524,15 @@ sealed class LaptopApp : TrayApp
     void ShowWindow()
     {
         if (_window is { IsDisposed: false }) { _window.Activate(); return; }
-        _window = new LaptopForm(AutoStart, on => AutoStart = on, ShowPairing);
+        OpenWindow();
+    }
+
+    void OpenWindow()
+    {
+        var old = _window;
+        _window = new LaptopForm(AutoStart, on => AutoStart = on, ShowPairing, Settings.Theme, mode => SetTheme(mode, OpenWindow));
         StatusChanged();
+        if (old is { IsDisposed: false }) { _window.Replace(old); return; }
         _window.Show();
         _window.Activate();
     }

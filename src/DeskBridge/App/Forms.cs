@@ -80,6 +80,21 @@ public abstract class StackForm : Form
         row.CheckedChanged += (_, _) => changed(row.Checked);
         return row;
     }
+
+    /// <summary>Colors are fixed when a window is made, so the owner opens a new one after a change.</summary>
+    protected void AddThemeChoice(Card card, ThemeMode mode, Action<ThemeMode> changed) =>
+        Add(new ChoiceRow(Theme, "화면 모드", ["시스템", "밝게", "어둡게"], (int)mode), card).IndexChanged += index => changed((ThemeMode)index);
+
+    /// <summary>Show in place of a window that is still open, without jumping around.</summary>
+    public void Replace(StackForm old)
+    {
+        StartPosition = FormStartPosition.Manual;
+        Location = old.Location;
+        Show();
+        old.Close();
+        Activate();
+        ActiveControl = _stack.Controls.OfType<Card>().SelectMany(c => c.Controls.OfType<ChoiceRow>()).FirstOrDefault();
+    }
 }
 
 public sealed class RoleForm : StackForm
@@ -224,11 +239,12 @@ public sealed class LaptopForm : StackForm
 {
     readonly StatusHeader _header;
 
-    public LaptopForm(bool autoStart, Action<bool> setAutoStart, Action pair) : base("Desk Bridge")
+    public LaptopForm(bool autoStart, Action<bool> setAutoStart, Action pair, ThemeMode mode, Action<ThemeMode> setMode) : base("Desk Bridge")
     {
         _header = AddHeader();
         var card = AddCard();
         AddToggle(card, "윈도우 시작할 때 자동 실행", autoStart, setAutoStart);
+        AddThemeChoice(card, mode, setMode);
         AddButton(card, "컴퓨터 등록 코드 보기", pair, primary: true);
         AddText("노트북 위치와 마우스 속도는 컴퓨터의 Desk Bridge에서 바꿔요.", muted: true, size: 9.5f, gap: 4);
         AddText($"버전 {AppVersion.Text}  ·  컴퓨터와 연결되면 자동으로 업데이트돼요.", muted: true, size: 9.5f);

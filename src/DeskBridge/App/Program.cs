@@ -39,6 +39,7 @@ static class Program
         }
 
         var settings = Settings.Load(data);
+        Theme.Mode = settings.Theme;
         if (settings.Role is null)
         {
             using var form = new RoleForm();
@@ -66,7 +67,7 @@ static class Program
         {
             Settings.Load(data);
             using var identity = Net.Identity.LoadOrCreate(data);
-            using var form = new LaptopForm(false, _ => { }, () => { });
+            using var form = new LaptopForm(false, _ => { }, () => { }, default, _ => { });
             _ = form.Handle;
             return identity.HasPrivateKey ? 0 : 1;
         }

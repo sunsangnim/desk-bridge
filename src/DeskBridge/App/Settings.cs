@@ -26,6 +26,8 @@ public sealed class Settings
     public Side Side { get; set; } = Side.Left;
     /// <summary>Percent.</summary>
     public int PointerSpeed { get; set; } = 100;
+    [JsonConverter(typeof(JsonStringEnumConverter<ThemeMode>))]
+    public ThemeMode Theme { get; set; }
     public bool BlockInFullscreen { get; set; } = true;
     public bool CheckForUpdates { get; set; } = true;
     /// <summary>The release the user chose not to be asked about again.</summary>

@@ -310,3 +310,99 @@ public sealed class InputBox : Panel
             Box.Focused ? _theme.Accent : _theme.Border, Box.Focused ? 1.8f : 1);
     }
 }
+
+/// <summary>A label with a few options side by side, of which one is chosen.</summary>
+public sealed class ChoiceRow : Control
+{
+    readonly Theme _theme;
+    readonly string[] _options;
+    int _index, _hover = -1;
+
+    public event Action<int>? IndexChanged;
+
+    public ChoiceRow(Theme theme, string text, string[] options, int index)
+    {
+        (_theme, _options, _index) = (theme, options, index);
+        Text = AccessibleName = text;
+        AccessibleRole = AccessibleRole.ComboBox;
+        Size = new Size(StackForm.CardWidth, 34);
+        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.Selectable, true);
+        TabStop = true;
+    }
+
+    public int Index
+    {
+        get => _index;
+        set
+        {
+            value = Math.Clamp(value, 0, _options.Length - 1);
+            if (value == _index) return;
+            _index = value;
+            Invalidate();
+            AccessibilityNotifyClients(AccessibleEvents.ValueChange, -1);
+            IndexChanged?.Invoke(value);
+        }
+    }
+
+    sealed class ChoiceAccessibleObject(ChoiceRow owner) : ControlAccessibleObject(owner)
+    {
+        public override string Value => owner._options[owner._index];
+    }
+
+    protected override AccessibleObject CreateAccessibilityInstance() => new ChoiceAccessibleObject(this);
+
+    public Rectangle OptionBounds(int index)
+    {
+        int width = LogicalToDeviceUnits(68), left = Width - width * _options.Length - 2;
+        return new(left + width * index, 1, width, Height - 3);
+    }
+
+    int At(Point p) => Array.FindIndex(_options, o => OptionBounds(Array.IndexOf(_options, o)).Contains(p));
+
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        base.OnMouseDown(e);
+        Focus();
+        if (e.Button == MouseButtons.Left && At(e.Location) is >= 0 and var index) Index = index;
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        base.OnMouseMove(e);
+        int hover = At(e.Location);
+        if (hover == _hover) return;
+        _hover = hover;
+        Cursor = hover >= 0 ? Cursors.Hand : Cursors.Default;
+        Invalidate();
+    }
+
+    protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); _hover = -1; Invalidate(); }
+    protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); Invalidate(); }
+    protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); Invalidate(); }
+
+    protected override bool IsInputKey(Keys key) => key is Keys.Left or Keys.Right or Keys.Up or Keys.Down || base.IsInputKey(key);
+
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        base.OnKeyDown(e);
+        if (e.KeyCode is Keys.Left or Keys.Up) Index--;
+        else if (e.KeyCode is Keys.Right or Keys.Down) Index++;
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.Clear(_theme.Card);
+        var first = OptionBounds(0);
+        TextRenderer.DrawText(g, Text, Font, new Rectangle(0, 0, first.Left, Height), _theme.Text, Draw.Line);
+        int radius = LogicalToDeviceUnits(8);
+        bool focus = Focused && ShowFocusCues;
+        Draw.Fill(g, RectangleF.Union(first, OptionBounds(_options.Length - 1)), radius, _theme.Inset, focus ? _theme.Text : _theme.Border, focus ? 2 : 1);
+        for (int i = 0; i < _options.Length; i++)
+        {
+            var r = OptionBounds(i);
+            if (i == _index) Draw.Fill(g, RectangleF.Inflate(r, -3, -3), radius - 2, _theme.Accent);
+            TextRenderer.DrawText(g, _options[i], Font, r, i == _index ? _theme.OnAccent : i == _hover ? _theme.Text : _theme.Muted, Draw.Line | TextFormatFlags.HorizontalCenter);
+        }
+    }
+}
