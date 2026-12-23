@@ -37,4 +37,5 @@ static unsafe class Native
     [DllImport("user32", CharSet = CharSet.Unicode)] public static extern int GetClassNameW(nint hwnd, char* name, int max);
     [DllImport("user32", SetLastError = true)] public static extern bool AddClipboardFormatListener(nint hwnd);
     [DllImport("user32")] public static extern bool RemoveClipboardFormatListener(nint hwnd);
+    [DllImport("user32")] public static extern uint GetClipboardSequenceNumber();
 }

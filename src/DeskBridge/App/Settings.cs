@@ -30,6 +30,8 @@ public sealed class Settings
     public bool CheckForUpdates { get; set; } = true;
     /// <summary>The release the user chose not to be asked about again.</summary>
     public string? SkippedVersion { get; set; }
+    /// <summary>Why the laptop last refused an update. Kept because a notification is easy to miss.</summary>
+    public string? LastUpdateProblem { get; set; }
     /// <summary>The exe the firewall rule was made for.</summary>
     public string? FirewallExe { get; set; }
 

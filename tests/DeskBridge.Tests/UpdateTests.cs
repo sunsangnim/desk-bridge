@@ -24,6 +24,8 @@ public sealed class UpdateTests : IDisposable
         Assert.Equal(3, new Welcome(true).Encode()[0]);
         Assert.Equal(new Hello(false, "0.5.0"), Message.Decode(new Hello(false, "0.5.0").Encode()));
         Assert.Equal(new Welcome(true), Message.Decode(new Welcome(true).Encode()));
+        Assert.Equal(new Welcome(true), Message.Decode([3, 1])); // 0.5.0 to 0.6.1
+        Assert.Equal(new Welcome(false, "0.7.0"), Message.Decode(new Welcome(false, "0.7.0").Encode()));
         Assert.Equal(new UpdateFailed("이유"), Message.Decode(new UpdateFailed("이유").Encode()));
     }
 

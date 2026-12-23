@@ -69,15 +69,15 @@ public sealed class HostLink(X509Certificate2 identity, string name, Func<string
         using var _ = tcp;
         try
         {
-            SslStream? session;
+            (SslStream Tls, string PeerVersion)? session;
             try { session = await AuthenticateAsync(tcp, ct); }
             finally { _handshakes.Release(); }
-            if (session is not null) await RunSessionAsync(session, ct);
+            if (session is { } s) await RunSessionAsync(s.Tls, s.PeerVersion, ct);
         }
         catch (Exception e) when (e is IOException or AuthenticationException or OperationCanceledException or InvalidDataException or SocketException or ObjectDisposedException) { }
     }
 
-    async Task<SslStream?> AuthenticateAsync(TcpClient tcp, CancellationToken ct)
+    async Task<(SslStream Tls, string PeerVersion)?> AuthenticateAsync(TcpClient tcp, CancellationToken ct)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(Handshake.Timeout);
@@ -96,8 +96,8 @@ public sealed class HostLink(X509Certificate2 identity, string name, Func<string
         if (!hello.Pairing)
         {
             if (peer != trustedPeer()) return null;
-            await Connection.WriteFrameAsync(tls, new Welcome(wantsUpdate?.Invoke(hello.Version) ?? false), timeout.Token);
-            return tls;
+            await Connection.WriteFrameAsync(tls, new Welcome(wantsUpdate?.Invoke(hello.Version) ?? false, AppVersion.Text), timeout.Token);
+            return (tls, hello.Version);
         }
 
         if (await Connection.ReadFrameAsync(tls, Handshake.MaxFrame, timeout.Token) is not PairProof proof) return null;
@@ -110,7 +110,7 @@ public sealed class HostLink(X509Certificate2 identity, string name, Func<string
         return null; // the PC connects again as a paired device
     }
 
-    async Task RunSessionAsync(SslStream tls, CancellationToken ct)
+    async Task RunSessionAsync(SslStream tls, string peerVersion, CancellationToken ct)
     {
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         lock (_lock)
@@ -125,7 +125,7 @@ public sealed class HostLink(X509Certificate2 identity, string name, Func<string
             await _sessions.WaitAsync(cts.Token);
             try
             {
-                var connection = new Connection(tls);
+                var connection = new Connection(tls) { PeerVersion = peerVersion };
                 Connected?.Invoke(connection);
                 try { await connection.RunAsync(cts.Token); }
                 finally { Disconnected?.Invoke(); }
@@ -203,7 +203,7 @@ public sealed class ClientLink(X509Certificate2 identity, Func<(string[] Hosts, 
             if (Handshake.PeerFingerprint(tls) != fingerprint) throw new IOException("Not the paired laptop");
             await Connection.WriteFrameAsync(tls, new Hello(false, AppVersion.Text), timeout.Token);
             if (await Connection.ReadFrameAsync(tls, Handshake.MaxFrame, timeout.Token) is not Welcome welcome) throw new IOException("Unexpected reply");
-            return new Connection(tls) { PeerWantsUpdate = welcome.WantsUpdate };
+            return new Connection(tls) { PeerWantsUpdate = welcome.WantsUpdate, PeerVersion = welcome.Version };
         }
         catch (Exception e)
         {

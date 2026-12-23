@@ -13,11 +13,13 @@ public sealed class ClipboardSync : NativeWindow, IDisposable
 
     readonly Action<ClipKind, byte[]> _send;
     readonly Action<string> _notify;
+    readonly Action<string[]?> _filesCopied;
     readonly System.Windows.Forms.Timer _settle = new() { Interval = 50 }; // programs often write in several steps
 
-    public ClipboardSync(Action<ClipKind, byte[]> send, Action<string> notify)
+    /// <param name="filesCopied">Paths copied here, or null when something else took their place.</param>
+    public ClipboardSync(Action<ClipKind, byte[]> send, Action<string[]?> filesCopied, Action<string> notify)
     {
-        (_send, _notify) = (send, notify);
+        (_send, _filesCopied, _notify) = (send, filesCopied, notify);
         _settle.Tick += (_, _) => { _settle.Stop(); SendCurrent(); };
         CreateHandle(new CreateParams { Parent = -3 }); // message-only window
         Native.AddClipboardFormatListener(Handle);
@@ -44,7 +46,11 @@ public sealed class ClipboardSync : NativeWindow, IDisposable
     {
         try
         {
-            if (Clipboard.GetDataObject() is not { } data || !ShouldSend(data) || Read(data) is not { } content) return;
+            if (Clipboard.GetDataObject() is not { } data) return;
+            bool share = ShouldSend(data);
+            var files = share ? ReadFiles(data) : null;
+            _filesCopied(files);
+            if (!share || files is not null || Read(data) is not { } content) return;
             if (content.Data.Length > ClipAssembler.MaxBytes)
                 _notify("복사한 내용이 20MB를 넘어서 다른 기기로 보내지 않았어요.");
             else
@@ -59,10 +65,30 @@ public sealed class ClipboardSync : NativeWindow, IDisposable
         catch (Exception e) when (e is ExternalException or OutOfMemoryException or ArgumentException) { }
     }
 
-    /// <summary>False for content we received, for files, and for anything marked as private, such as passwords.</summary>
+    /// <summary>Counts every change of the clipboard.</summary>
+    public static uint ChangeCount => Native.GetClipboardSequenceNumber();
+
+    public void ApplyFiles(string[] paths)
+    {
+        try { Clipboard.SetDataObject(CreateFilesObject(paths), true, 10, 50); }
+        catch (ExternalException) { }
+    }
+
+    public static string[]? ReadFiles(IDataObject data) => data.GetData(DataFormats.FileDrop) is string[] { Length: > 0 } files ? files : null;
+
+    public static DataObject CreateFilesObject(string[] paths)
+    {
+        var result = new DataObject();
+        result.SetData(DataFormats.FileDrop, paths);
+        result.SetData("Preferred DropEffect", false, new MemoryStream(BitConverter.GetBytes(1))); // copy, so it can be pasted again
+        result.SetData(Marker, false, new MemoryStream([1]));
+        return result;
+    }
+
+    /// <summary>False for content we received and for anything marked as private, such as passwords.</summary>
     public static bool ShouldSend(IDataObject data)
     {
-        if (data.GetDataPresent(Marker) || data.GetDataPresent(DataFormats.FileDrop)) return false;
+        if (data.GetDataPresent(Marker)) return false;
         if (data.GetDataPresent("ExcludeClipboardContentFromMonitorProcessing") || data.GetDataPresent("Clipboard Viewer Ignore")) return false;
         return !IsDenied(data, "CanIncludeInClipboardHistory") && !IsDenied(data, "CanUploadToCloudClipboard");
     }

@@ -19,6 +19,9 @@ public sealed class InputReceiver(IInjector injector, Func<Rectangle> bounds, Ac
     int _session;
     Side _side;
 
+    /// <summary>The PC stopped controlling this laptop. Raised while locked, so hand the work over.</summary>
+    public event Action? Ended;
+
     /// <summary>The PC is controlling this laptop right now.</summary>
     public bool IsActive { get { lock (_lock) return _active; } }
 
@@ -77,10 +80,12 @@ public sealed class InputReceiver(IInjector injector, Func<Rectangle> bounds, Ac
 
     void Release()
     {
+        bool wasActive = _active;
         _active = false;
         foreach (var key in _keys.Values) injector.Key(key with { Down = false });
         foreach (var button in _buttons) injector.Button(button, false);
         _keys.Clear();
         _buttons.Clear();
+        if (wasActive) Ended?.Invoke();
     }
 }

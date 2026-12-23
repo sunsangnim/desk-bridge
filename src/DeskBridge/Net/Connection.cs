@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Threading.Channels;
 using DeskBridge.Core;
 
 namespace DeskBridge.Net;
@@ -56,6 +57,12 @@ public sealed class Connection(Stream stream)
 
     /// <summary>The laptop asked for this PC's version when it connected.</summary>
     public bool PeerWantsUpdate { get; init; }
+
+    /// <summary>Empty for versions that did not say.</summary>
+    public string PeerVersion { get; init; } = "";
+    public bool PeerTakesFiles => Version.TryParse(PeerVersion, out var version) && version >= new Version(0, 7, 0);
+
+    (Channel<Message> Queue, CancellationTokenSource Stop)? _files;
 
     public event Action<Message>? Received;
     public event Action<ClipKind, byte[]>? ClipReceived;
@@ -130,6 +137,67 @@ public sealed class Connection(Stream stream)
         _signal.Release();
     }
 
+    /// <summary>
+    /// Send copied files, replacing any still on their way. They are read on another task,
+    /// so a slow disk does not hold up input.
+    /// </summary>
+    public void SendFiles(IEnumerable<Message> messages, Action<string> failed)
+    {
+        CancelFiles();
+        var queue = Channel.CreateBounded<Message>(32);
+        var stop = new CancellationTokenSource();
+        lock (_clipLock)
+        {
+            if (_closed) return;
+            _files = (queue, stop);
+        }
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                foreach (var message in messages)
+                {
+                    await queue.Writer.WriteAsync(message, stop.Token);
+                    _signal.Release();
+                }
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                lock (_clipLock)
+                {
+                    if (stop.IsCancellationRequested) return; // replaced by a newer copy
+                    CancelFiles();
+                }
+                failed($"파일을 보내지 못했어요({e.Message}).");
+            }
+        });
+    }
+
+    public bool IsSendingFiles { get { lock (_clipLock) return _files is not null; } }
+
+    /// <summary>Stop sending files, for example because something else was copied.</summary>
+    public void CancelFiles()
+    {
+        lock (_clipLock)
+        {
+            if (_files is not { } files) return;
+            files.Stop.Cancel();
+            _files = null;
+            if (!_closed) Send(new FilesCancel());
+        }
+    }
+
+    Message? NextFileMessage()
+    {
+        lock (_clipLock)
+        {
+            if (_files is not { } files || !files.Queue.Reader.TryRead(out var message)) return null;
+            if (message is FilesEnd) _files = null; // all sent: nothing left to cancel
+            return message;
+        }
+    }
+
     /// <summary>Send a file at the lowest priority, and only while the laptop is not being controlled. Takes ownership of the stream.</summary>
     public void SendUpdate(UpdateBegin begin, Stream file)
     {
@@ -178,7 +246,11 @@ public sealed class Connection(Stream stream)
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         Task[] loops = [ReadLoop(cts.Token), WriteLoop(cts.Token), HeartbeatLoop(cts.Token)];
         await Task.WhenAny(loops);
-        lock (_clipLock) _closed = true;
+        lock (_clipLock)
+        {
+            _closed = true;
+            CancelFiles();
+        }
         CloseUpdate();
         cts.Cancel();
         await stream.DisposeAsync();
@@ -212,6 +284,8 @@ public sealed class Connection(Stream stream)
             batch.SetLength(0);
             while (batch.Length < ChunkSize && _urgent.TryDequeue(out var message)) AppendFrame(batch, message);
             if (batch.Length == 0 && NextChunk() is { } chunk) AppendFrame(batch, chunk);
+            if (batch.Length == 0)
+                while (batch.Length < ChunkSize && NextFileMessage() is { } file) AppendFrame(batch, file);
             if (batch.Length == 0 && NextUpdateChunk() is { } update) AppendFrame(batch, update);
             if (batch.Length == 0)
             {

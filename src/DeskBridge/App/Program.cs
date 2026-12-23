@@ -9,6 +9,10 @@ static class Program
     public static bool Testing => DataArgs.Length > 0;
     public static string[] DataArgs { get; private set; } = [];
     public static bool AfterUpdate { get; private set; }
+    /// <summary>Files from the other device wait here until they are pasted.</summary>
+    public static string ReceivedFolder => Testing
+        ? Path.Combine(DataArgs[1], "Received")
+        : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DeskBridge", "Received");
 
     [STAThread]
     static int Main(string[] args)

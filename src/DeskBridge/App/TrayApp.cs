@@ -4,6 +4,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography.X509Certificates;
 using DeskBridge.Core;
+using DeskBridge.Files;
 using DeskBridge.Net;
 using DeskBridge.Win;
 using Microsoft.Win32;
@@ -25,14 +26,26 @@ abstract class TrayApp : ApplicationContext
 
     readonly NotifyIcon _tray;
     readonly ToolStripMenuItem _status = new() { Enabled = false };
+    const long SendAtOnce = 20 * 1024 * 1024; // larger files wait until the mouse goes over
+
     readonly ClipboardSync _clipboard;
+    readonly FileReceiver _files;
+    FileOffer? _pendingFiles;
+    int _copies; // tells a finished scan whether something else was copied meanwhile
+    uint _clipboardAtStart;
+    bool _announcedFiles;
     readonly Icon _on = DrawIcon(Color.FromArgb(0, 150, 90)), _off = DrawIcon(Color.Gray);
 
     protected TrayApp(Settings settings, X509Certificate2 identity)
     {
         (Settings, Identity) = (settings, identity);
         _ = Ui.Handle;
-        _clipboard = new ClipboardSync((kind, data) => Current?.SendClip(kind, data), Notify);
+        _clipboard = new ClipboardSync((kind, data) => Current?.SendClip(kind, data), OnFilesCopied, Notify);
+        _files = new FileReceiver(Program.ReceivedFolder,
+            (count, bytes) => Ui.BeginInvoke(() => OnFilesStarted(count, bytes)),
+            paths => Ui.BeginInvoke(() => OnFilesReady(paths)),
+            problem => Ui.BeginInvoke(() => Notify(problem)));
+        _ = Task.Run(() => FileReceiver.CleanUp(Program.ReceivedFolder, TimeSpan.FromDays(1)));
         Menu.Renderer = new ThemedMenuRenderer(Theme.Current);
         Menu.Opening += (_, _) => Menu.Renderer = new ThemedMenuRenderer(Theme.Current);
         Menu.Items.Add(_status);
@@ -70,8 +83,61 @@ abstract class TrayApp : ApplicationContext
         Menu.Items.Add("종료", null, (_, _) => ExitThread());
     }
 
+    void OnFilesCopied(string[]? paths)
+    {
+        int copy = ++_copies;
+        _pendingFiles = null;
+        Current?.CancelFiles();
+        if (paths is null) return;
+        Task.Run(() =>
+        {
+            try
+            {
+                var offer = FileOffer.Scan(paths);
+                Ui.BeginInvoke(() =>
+                {
+                    if (copy != _copies) return;
+                    _pendingFiles = offer;
+                    if (offer.TotalBytes <= SendAtOnce && Current is { PeerTakesFiles: true }) SendPendingFiles();
+                });
+            }
+            catch (FileOfferException e)
+            {
+                Ui.BeginInvoke(() => { if (copy == _copies && Current is not null) Notify(e.Message); });
+            }
+        });
+    }
+
+    /// <summary>Call on the UI thread when the mouse goes to the other device.</summary>
+    protected void SendPendingFiles()
+    {
+        if (_pendingFiles is not { } offer || Current is not { } connection) return;
+        _pendingFiles = null;
+        if (connection.PeerTakesFiles) connection.SendFiles(offer.Messages(), problem => Ui.BeginInvoke(() => Notify(problem)));
+        else Notify("파일을 복사하려면 다른 기기의 Desk Bridge도 0.7.0 이상이어야 해요.");
+    }
+
+    void OnFilesStarted(int count, long bytes)
+    {
+        _clipboardAtStart = ClipboardSync.ChangeCount;
+        _announcedFiles = bytes > SendAtOnce;
+        if (_announcedFiles) Notify($"파일을 받는 중이에요({bytes / 1024 / 1024}MB). 끝나면 알려줄게요.");
+    }
+
+    void OnFilesReady(string[] paths)
+    {
+        if (ClipboardSync.ChangeCount != _clipboardAtStart)
+        {
+            if (_announcedFiles) Notify("받는 동안 다른 걸 복사해서 파일은 붙여넣기에 넣지 않았어요.");
+            return; // the newer copy wins
+        }
+        _clipboard.ApplyFiles(paths);
+        if (_announcedFiles) Notify("파일을 다 받았어요. 이제 붙여넣으면 돼요.");
+    }
+
     protected void OnConnected(Connection connection)
     {
+        connection.Received += _files.Handle;
         connection.ClipReceived += (kind, data) => Ui.BeginInvoke(() => _clipboard.Apply(kind, data));
         Current = connection;
         Ui.BeginInvoke(() => ShowStatus("연결됨", true));
@@ -79,6 +145,7 @@ abstract class TrayApp : ApplicationContext
 
     protected void OnDisconnected()
     {
+        _files.Reset();
         Current = null;
         Ui.BeginInvoke(() => ShowStatus("연결 안 됨", false));
     }
@@ -152,6 +219,7 @@ sealed class PcApp : TrayApp
         _controller.RemoteChanged += remote =>
         {
             if (Current is { } connection) connection.KeepAwake = remote;
+            if (remote) Ui.BeginInvoke(SendPendingFiles);
             Ui.BeginInvoke(() =>
             {
                 if (Current is not null) ShowStatus(remote ? "노트북 조작 중 (Ctrl+Alt+Home: 돌아오기)" : "연결됨", true);
@@ -173,7 +241,12 @@ sealed class PcApp : TrayApp
             c.Received += m =>
             {
                 if (m is Leave leave) _controller.OnPeerLeave(leave.Session, leave.Ratio);
-                else if (m is UpdateFailed problem) Ui.BeginInvoke(() => Notify($"노트북 업데이트를 못 했어요. {problem.Reason} 지금 버전으로 계속 연결돼요."));
+                else if (m is UpdateFailed problem) Ui.BeginInvoke(() =>
+                {
+                    Settings.LastUpdateProblem = $"{DateTime.Now:yyyy-MM-dd HH:mm} {AppVersion.Text}: {problem.Reason}";
+                    Settings.Save();
+                    Notify($"노트북 업데이트를 못 했어요. {problem.Reason} 지금 버전으로 계속 연결돼요.");
+                });
             };
             OnConnected(c);
             _controller.SetConnected(true);
@@ -347,6 +420,7 @@ sealed class LaptopApp : TrayApp
         if (!Program.Testing) AllowThroughFirewall(); // before listening, or Windows shows its own, more confusing prompt
 
         _receiver = new InputReceiver(new Injector(), () => SystemInformation.VirtualScreen, m => Current?.Send(m));
+        _receiver.Ended += () => Ui.BeginInvoke(SendPendingFiles);
         _update = new UpdateReceiver(Environment.ProcessPath!, WantsUpdate, (version, file) => _ = Task.Run(() => Install(version, file)), UpdateFailed);
         _link = new HostLink(identity, Environment.MachineName, () => Settings.PeerFingerprint,
             fingerprint => Ui.Invoke(() => OnPaired(fingerprint)), Program.Testing ? IPAddress.Loopback : IPAddress.Any, settings.Port, WantsUpdate);

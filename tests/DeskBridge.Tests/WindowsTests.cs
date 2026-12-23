@@ -49,7 +49,10 @@ public class WindowsTests
         Assert.False(ClipboardSync.ShouldSend(With((DataFormats.UnicodeText, "x"), ("CanIncludeInClipboardHistory", new MemoryStream(new byte[4])))));
         Assert.False(ClipboardSync.ShouldSend(With((DataFormats.UnicodeText, "x"), ("CanUploadToCloudClipboard", new MemoryStream(new byte[4])))));
         Assert.True(ClipboardSync.ShouldSend(With((DataFormats.UnicodeText, "x"), ("CanIncludeInClipboardHistory", new MemoryStream([1, 0, 0, 0])))));
-        Assert.False(ClipboardSync.ShouldSend(With((DataFormats.FileDrop, new[] { "C:\\a.txt" }), (DataFormats.UnicodeText, "x"))));
+        Assert.Equal("C:\\a.txt", Assert.Single(ClipboardSync.ReadFiles(With((DataFormats.FileDrop, new[] { "C:\\a.txt" }), (DataFormats.UnicodeText, "x")))!));
+        var received = ClipboardSync.CreateFilesObject(["C:\\a.txt"]);
+        Assert.False(ClipboardSync.ShouldSend(received));
+        Assert.Equal("C:\\a.txt", Assert.Single(ClipboardSync.ReadFiles(received)!));
     }
 
     [Fact]
