@@ -88,4 +88,14 @@ public class WindowsTests
         }
         finally { Directory.Delete(dir, true); }
     }
+
+    [Fact]
+    public void Browsers_are_recognised_by_their_exe()
+    {
+        Assert.Equal(Environment.ProcessPath, HostPlatform.ProcessPath((uint)Environment.ProcessId), ignoreCase: true);
+        Assert.True(HostPlatform.IsBrowser(@"C:\Program Files\Google\Chrome\Application\chrome.exe"));
+        Assert.True(HostPlatform.IsBrowser(@"D:\Whale\WHALE.EXE"));
+        Assert.False(HostPlatform.IsBrowser(@"C:\Games\game.exe"));
+        Assert.False(HostPlatform.IsBrowser(null));
+    }
 }

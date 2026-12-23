@@ -3,7 +3,7 @@ using DeskBridge.Core;
 namespace DeskBridge.Win;
 
 /// <summary>Cursor parking and desktop queries on the PC.</summary>
-sealed unsafe class HostPlatform : IHostPlatform, IDisposable
+public sealed unsafe class HostPlatform : IHostPlatform, IDisposable
 {
     /// <summary>A nearly invisible window under the parked cursor, whose only job is to hide it.</summary>
     sealed class CursorHider : Form
@@ -79,7 +79,24 @@ sealed unsafe class HostPlatform : IHostPlatform, IDisposable
         _hider.Visible = _pinned;
     }
 
-    public bool IsFullscreenAppActive()
+    public static bool IsBrowser(string? exe) => Path.GetFileNameWithoutExtension(exe)?.ToLowerInvariant()
+        is "chrome" or "msedge" or "firefox" or "whale" or "brave" or "opera" or "vivaldi";
+
+    /// <summary>The exe of a process, or null when Windows will not say.</summary>
+    public static string? ProcessPath(uint id)
+    {
+        nint process = Native.OpenProcess(0x1000, false, id); // PROCESS_QUERY_LIMITED_INFORMATION
+        if (process == 0) return null;
+        try
+        {
+            char* buffer = stackalloc char[1024];
+            int length = 1024;
+            return Native.QueryFullProcessImageNameW(process, 0, buffer, ref length) ? new string(buffer, 0, length) : null;
+        }
+        finally { Native.CloseHandle(process); }
+    }
+
+    public bool IsFullscreenAppActive(bool exceptBrowsers)
     {
         nint hwnd = Native.GetForegroundWindow();
         if (hwnd == 0 || !Native.GetWindowRect(hwnd, out var r)) return false;
@@ -88,7 +105,10 @@ sealed unsafe class HostPlatform : IHostPlatform, IDisposable
         string name = new(buffer, 0, Native.GetClassNameW(hwnd, buffer, 64));
         if (name is "Progman" or "WorkerW") return false; // the desktop itself
         var screen = Screen.FromHandle(hwnd).Bounds;
-        return Rectangle.FromLTRB(r.Left, r.Top, r.Right, r.Bottom).Contains(screen);
+        if (!Rectangle.FromLTRB(r.Left, r.Top, r.Right, r.Bottom).Contains(screen)) return false;
+        if (!exceptBrowsers) return true;
+        Native.GetWindowThreadProcessId(hwnd, out uint id);
+        return !IsBrowser(ProcessPath(id));
     }
 
     public void LockWorkstation() => Native.LockWorkStation();

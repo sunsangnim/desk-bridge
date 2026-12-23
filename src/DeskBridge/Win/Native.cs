@@ -32,6 +32,10 @@ static unsafe class Native
     [DllImport("user32", SetLastError = true)] public static extern uint SendInput(uint count, INPUT* inputs, int size);
     [DllImport("user32")] public static extern bool LockWorkStation();
     [DllImport("user32")] public static extern nint GetForegroundWindow();
+    [DllImport("user32")] public static extern uint GetWindowThreadProcessId(nint hwnd, out uint processId);
+    [DllImport("kernel32")] public static extern nint OpenProcess(uint access, bool inherit, uint id);
+    [DllImport("kernel32", CharSet = CharSet.Unicode)] public static extern bool QueryFullProcessImageNameW(nint process, uint flags, char* name, ref int length);
+    [DllImport("kernel32")] public static extern bool CloseHandle(nint handle);
     [DllImport("user32")] public static extern bool GetWindowRect(nint hwnd, out RECT r);
     [DllImport("user32")] public static extern int GetWindowLongW(nint hwnd, int index);
     [DllImport("user32", CharSet = CharSet.Unicode)] public static extern int GetClassNameW(nint hwnd, char* name, int max);

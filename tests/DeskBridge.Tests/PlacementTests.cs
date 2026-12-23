@@ -42,7 +42,7 @@ public class PlacementTests
         public Point PinPoint => new(960, 540);
         public void PinCursor() { }
         public void RestoreCursor(Point p) => Restored = p;
-        public bool IsFullscreenAppActive() => false;
+        public bool IsFullscreenAppActive(bool exceptBrowsers) => false;
         public void LockWorkstation() { }
     }
 

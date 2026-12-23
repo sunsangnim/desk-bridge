@@ -28,9 +28,14 @@ public sealed class SettingsForm : StackForm
             settings.PointerSpeed = value;
             apply();
         };
-        AddToggle(behavior, "전체 화면일 때 넘어가지 않기", "게임이나 영상을 볼 때 실수로 넘어가는 걸 막아요", settings.BlockInFullscreen, on =>
+        AddToggle(behavior, "전체 화면일 때 넘어가지 않기", "게임할 때 실수로 넘어가는 걸 막아요", settings.BlockInFullscreen, on =>
         {
             settings.BlockInFullscreen = on;
+            apply();
+        });
+        AddToggle(behavior, "브라우저 전체 화면에서는 넘어가기", "위 설정을 켜도 영상을 보면서 노트북을 쓸 수 있어요", settings.AllowBrowserFullscreen, on =>
+        {
+            settings.AllowBrowserFullscreen = on;
             apply();
         });
         AddToggle(behavior, "윈도우 시작할 때 자동 실행", "노트북이 켜지면 알아서 연결돼요", autoStart, setAutoStart);
