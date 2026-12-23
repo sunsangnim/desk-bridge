@@ -64,9 +64,11 @@ public sealed class ClipboardSync : NativeWindow, IDisposable
     {
         if (data.GetDataPresent(Marker) || data.GetDataPresent(DataFormats.FileDrop)) return false;
         if (data.GetDataPresent("ExcludeClipboardContentFromMonitorProcessing") || data.GetDataPresent("Clipboard Viewer Ignore")) return false;
-        return !(data.GetData("CanIncludeInClipboardHistory") is MemoryStream { Length: >= 4 } flag
-            && BitConverter.ToInt32(flag.ToArray()) == 0);
+        return !IsDenied(data, "CanIncludeInClipboardHistory") && !IsDenied(data, "CanUploadToCloudClipboard");
     }
+
+    static bool IsDenied(IDataObject data, string format) =>
+        data.GetData(format) is MemoryStream { Length: >= 4 } flag && BitConverter.ToInt32(flag.ToArray()) == 0;
 
     public static (ClipKind Kind, byte[] Data)? Read(IDataObject data)
     {

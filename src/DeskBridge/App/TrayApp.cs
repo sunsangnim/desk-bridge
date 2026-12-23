@@ -50,6 +50,7 @@ abstract class TrayApp : ApplicationContext
             Settings.Role = null;
             Settings.PeerFingerprint = null;
             Settings.Save();
+            Stop.Cancel(); // the old peer loses access now, not when the message is closed
             MessageBox.Show("프로그램을 끌게요. 다시 실행하면 역할을 고를 수 있어요.", "Desk Bridge");
             ExitThread();
         });
@@ -296,7 +297,7 @@ sealed class LaptopApp : TrayApp
         string rule = $"advfirewall firewall add rule name=\"Desk Bridge\" dir=in action=allow protocol=TCP localport={Settings.Port} profile=private remoteip=localsubnet program=\"{exe}\"";
         try
         {
-            using var process = Process.Start(new ProcessStartInfo("netsh.exe", rule) { Verb = "runas", UseShellExecute = true, WindowStyle = ProcessWindowStyle.Hidden })!;
+            using var process = Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "netsh.exe"), rule) { WorkingDirectory = Environment.SystemDirectory, Verb = "runas", UseShellExecute = true, WindowStyle = ProcessWindowStyle.Hidden })!;
             process.WaitForExit();
             if (process.ExitCode == 0)
             {

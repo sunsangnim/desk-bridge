@@ -47,6 +47,7 @@ public class WindowsTests
         Assert.False(ClipboardSync.ShouldSend(ClipboardSync.CreateDataObject(ClipKind.Text, Encoding.UTF8.GetBytes("받은 글"))));
         Assert.False(ClipboardSync.ShouldSend(With((DataFormats.UnicodeText, "x"), ("ExcludeClipboardContentFromMonitorProcessing", "1"))));
         Assert.False(ClipboardSync.ShouldSend(With((DataFormats.UnicodeText, "x"), ("CanIncludeInClipboardHistory", new MemoryStream(new byte[4])))));
+        Assert.False(ClipboardSync.ShouldSend(With((DataFormats.UnicodeText, "x"), ("CanUploadToCloudClipboard", new MemoryStream(new byte[4])))));
         Assert.True(ClipboardSync.ShouldSend(With((DataFormats.UnicodeText, "x"), ("CanIncludeInClipboardHistory", new MemoryStream([1, 0, 0, 0])))));
         Assert.False(ClipboardSync.ShouldSend(With((DataFormats.FileDrop, new[] { "C:\\a.txt" }), (DataFormats.UnicodeText, "x"))));
     }
