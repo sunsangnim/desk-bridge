@@ -134,10 +134,14 @@ sealed class PcApp : TrayApp
     public PcApp(Settings settings, X509Certificate2 identity) : base(settings, identity)
     {
         _controller = new SwitchController(_platform, m => Current?.Send(m));
-        _controller.RemoteChanged += remote => Ui.BeginInvoke(() =>
+        _controller.RemoteChanged += remote =>
         {
-            if (Current is not null) ShowStatus(remote ? "노트북 조작 중 (Ctrl+Alt+Home: 돌아오기)" : "연결됨", true);
-        });
+            if (Current is { } connection) connection.KeepAwake = remote;
+            Ui.BeginInvoke(() =>
+            {
+                if (Current is not null) ShowStatus(remote ? "노트북 조작 중 (Ctrl+Alt+Home: 돌아오기)" : "연결됨", true);
+            });
+        };
         ApplyLayout();
         SystemEvents.DisplaySettingsChanged += OnDisplayChanged;
         SystemEvents.SessionSwitch += OnSessionSwitch;

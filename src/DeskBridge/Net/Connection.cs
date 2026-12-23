@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using DeskBridge.Core;
 
 namespace DeskBridge.Net;
@@ -42,6 +43,7 @@ public sealed class Connection(Stream stream)
     const int ChunkSize = 32 * 1024;
     public const int MaxFrame = ChunkSize + 64;
     static readonly TimeSpan HeartbeatEvery = TimeSpan.FromSeconds(1), Timeout = TimeSpan.FromSeconds(3);
+    static readonly TimeSpan MoveEvery = TimeSpan.FromMilliseconds(4); // a 1000 Hz mouse would flood Wi-Fi with tiny packets
 
     readonly ConcurrentQueue<Message> _urgent = new();
     readonly SemaphoreSlim _signal = new(0);
@@ -53,10 +55,65 @@ public sealed class Connection(Stream stream)
     public event Action<Message>? Received;
     public event Action<ClipKind, byte[]>? ClipReceived;
 
+    readonly object _sendLock = new();
+    int _dx, _dy; // movement held back to be merged
+    long _lastMove;
+    int _awake; // odd while keeping awake; changes on every switch, so an old loop knows to stop
+    volatile bool _closed;
+
+    /// <summary>
+    /// Keeps a steady trickle of traffic while the laptop is being controlled. Without it, Wi-Fi power saving
+    /// puts the laptop's radio to sleep between movements and the cursor lags by up to 100 ms.
+    /// </summary>
+    public bool KeepAwake
+    {
+        set
+        {
+            lock (_sendLock)
+            {
+                if (value == (_awake % 2 == 1)) return;
+                _awake++;
+                if (value) _ = KeepAwakeLoop(_awake);
+            }
+        }
+    }
+
+    async Task KeepAwakeLoop(int turn)
+    {
+        while (true)
+        {
+            await Task.Delay(10).ConfigureAwait(false); // about 15 ms in practice
+            lock (_sendLock) if (_awake != turn || _closed) return;
+            Send(new Heartbeat()); // also pushes out held movement
+        }
+    }
+
     public void Send(Message message)
     {
-        _urgent.Enqueue(message);
+        lock (_sendLock)
+        {
+            if (message is MouseMove move)
+            {
+                _dx += move.Dx;
+                _dy += move.Dy;
+                if (Stopwatch.GetElapsedTime(_lastMove) < MoveEvery) return;
+                FlushMove();
+            }
+            else
+            {
+                FlushMove(); // a click must land where the cursor really is
+                _urgent.Enqueue(message);
+            }
+        }
         _signal.Release();
+    }
+
+    void FlushMove()
+    {
+        if (_dx == 0 && _dy == 0) return;
+        _urgent.Enqueue(new MouseMove(_dx, _dy));
+        (_dx, _dy) = (0, 0);
+        _lastMove = Stopwatch.GetTimestamp();
     }
 
     /// <summary>Send clipboard content, replacing any transfer still in progress.</summary>
@@ -76,6 +133,7 @@ public sealed class Connection(Stream stream)
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         Task[] loops = [ReadLoop(cts.Token), WriteLoop(cts.Token), HeartbeatLoop(cts.Token)];
         await Task.WhenAny(loops);
+        _closed = true;
         cts.Cancel();
         await stream.DisposeAsync();
         try { await Task.WhenAll(loops); }
