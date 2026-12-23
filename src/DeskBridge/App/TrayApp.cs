@@ -1,0 +1,311 @@
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Net;
+using System.Net.Sockets;
+using System.Security.Cryptography.X509Certificates;
+using DeskBridge.Core;
+using DeskBridge.Net;
+using DeskBridge.Win;
+using Microsoft.Win32;
+
+namespace DeskBridge.App;
+
+/// <summary>The tray icon and everything both roles share.</summary>
+abstract class TrayApp : ApplicationContext
+{
+    const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run", RunName = "DeskBridge";
+
+    protected readonly Settings Settings;
+    protected readonly X509Certificate2 Identity;
+    protected readonly CancellationTokenSource Stop = new();
+    protected readonly Control Ui = new(); // for getting back to the UI thread
+    protected readonly ContextMenuStrip Menu = new();
+    protected volatile Connection? Current;
+    protected Task Link = Task.CompletedTask;
+
+    readonly NotifyIcon _tray;
+    readonly ToolStripMenuItem _status = new() { Enabled = false };
+    readonly ClipboardSync _clipboard;
+    readonly Icon _on = DrawIcon(Color.FromArgb(0, 150, 90)), _off = DrawIcon(Color.Gray);
+
+    protected TrayApp(Settings settings, X509Certificate2 identity)
+    {
+        (Settings, Identity) = (settings, identity);
+        _ = Ui.Handle;
+        _clipboard = new ClipboardSync((kind, data) => Current?.SendClip(kind, data), Notify);
+        Menu.Items.Add(_status);
+        Menu.Items.Add(new ToolStripSeparator());
+        _tray = new NotifyIcon { ContextMenuStrip = Menu, Visible = true };
+        ShowStatus("연결 안 됨", false);
+    }
+
+    /// <summary>Call at the end of the subclass constructor, after its own menu items.</summary>
+    protected void AddCommonMenu()
+    {
+        var autoStart = new ToolStripMenuItem("윈도우 시작할 때 자동 실행") { Checked = AutoStart };
+        autoStart.Click += (_, _) => autoStart.Checked = AutoStart = !AutoStart;
+        Menu.Items.Add(autoStart);
+        Menu.Items.Add("역할 바꾸기", null, (_, _) =>
+        {
+            Settings.Role = null;
+            Settings.PeerFingerprint = null;
+            Settings.Save();
+            MessageBox.Show("프로그램을 끌게요. 다시 실행하면 역할을 고를 수 있어요.", "Desk Bridge");
+            ExitThread();
+        });
+        Menu.Items.Add("종료", null, (_, _) => ExitThread());
+    }
+
+    protected void OnConnected(Connection connection)
+    {
+        connection.ClipReceived += (kind, data) => Ui.BeginInvoke(() => _clipboard.Apply(kind, data));
+        Current = connection;
+        Ui.BeginInvoke(() => ShowStatus("연결됨", true));
+    }
+
+    protected void OnDisconnected()
+    {
+        Current = null;
+        Ui.BeginInvoke(() => ShowStatus("연결 안 됨", false));
+    }
+
+    protected void ShowStatus(string text, bool connected)
+    {
+        _status.Text = text;
+        _tray.Text = $"Desk Bridge - {text}";
+        _tray.Icon = connected ? _on : _off;
+    }
+
+    protected void Notify(string text) => _tray.ShowBalloonTip(5000, "Desk Bridge", text, ToolTipIcon.Info);
+
+    static bool AutoStart
+    {
+        get
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(RunKey);
+            return key?.GetValue(RunName) is string value && value == $"\"{Environment.ProcessPath}\"";
+        }
+        set
+        {
+            using var key = Registry.CurrentUser.CreateSubKey(RunKey);
+            if (value) key.SetValue(RunName, $"\"{Environment.ProcessPath}\"");
+            else key.DeleteValue(RunName, throwOnMissingValue: false);
+        }
+    }
+
+    static Icon DrawIcon(Color color)
+    {
+        using var bitmap = new Bitmap(32, 32);
+        using (var g = Graphics.FromImage(bitmap))
+        using (var brush = new SolidBrush(color))
+        {
+            g.FillRectangle(brush, 1, 8, 13, 13);  // laptop
+            g.FillRectangle(brush, 18, 4, 13, 21); // monitor
+            g.FillRectangle(brush, 12, 13, 8, 3);  // bridge
+        }
+        return Icon.FromHandle(bitmap.GetHicon());
+    }
+
+    protected override void ExitThreadCore()
+    {
+        _tray.Visible = false;
+        Stop.Cancel();
+        Link.Wait(TimeSpan.FromSeconds(2)); // lets held keys be released
+        _clipboard.Dispose();
+        _tray.Dispose();
+        base.ExitThreadCore();
+    }
+}
+
+sealed class PcApp : TrayApp
+{
+    readonly HostPlatform _platform = new();
+    readonly SwitchController _controller;
+    readonly InputHook _hook;
+    readonly ClientLink _link;
+    readonly ToolStripMenuItem _edges = new("노트북 위치");
+    EnterCodeForm? _form;
+
+    public PcApp(Settings settings, X509Certificate2 identity) : base(settings, identity)
+    {
+        _controller = new SwitchController(_platform, m => Current?.Send(m));
+        _controller.RemoteChanged += remote => Ui.BeginInvoke(() =>
+        {
+            if (Current is not null) ShowStatus(remote ? "노트북 조작 중 (Ctrl+Alt+Home: 돌아오기)" : "연결됨", true);
+        });
+        ApplyLayout();
+        SystemEvents.DisplaySettingsChanged += OnDisplayChanged;
+        SystemEvents.SessionSwitch += OnSessionSwitch;
+
+        Menu.Items.Add(_edges);
+        Menu.Items.Add("노트북 등록...", null, (_, _) => ShowPairing());
+        AddCommonMenu();
+
+        _hook = new InputHook(_controller);
+        _link = new ClientLink(identity, Peer, settings.Port);
+        _link.Connected += c =>
+        {
+            c.Received += m => { if (m is Leave leave) _controller.OnPeerLeave(leave.Session, leave.Ratio); };
+            OnConnected(c);
+            _controller.SetConnected(true);
+        };
+        _link.Disconnected += () =>
+        {
+            _controller.SetConnected(false);
+            OnDisconnected();
+        };
+        Link = Task.Run(() => _link.RunAsync(Stop.Token));
+        if (settings.PeerFingerprint is null) ShowPairing();
+    }
+
+    (string[], string)? Peer()
+    {
+        if (Settings is not { PeerFingerprint: { } fingerprint, PeerAddress: { } address }) return null;
+        return (new[] { address, Settings.PeerName }.OfType<string>().Distinct().ToArray(), fingerprint);
+    }
+
+    void ShowPairing()
+    {
+        if (_form is { IsDisposed: false }) { _form.Activate(); return; }
+        _form = new EnterCodeForm(async (address, code) =>
+        {
+            var (fingerprint, name) = await ClientLink.PairAsync(address, Settings.Port, code, Identity, Environment.MachineName, Stop.Token);
+            (Settings.PeerAddress, Settings.PeerName, Settings.PeerFingerprint) = (address, name, fingerprint);
+            Settings.Save();
+            _link.Drop(); // reconnect as the new pair
+            Notify($"{name} 등록이 끝났어요. 곧 연결돼요.");
+        });
+        _form.Show();
+    }
+
+    void OnDisplayChanged(object? sender, EventArgs e) => Ui.BeginInvoke(ApplyLayout);
+
+    void OnSessionSwitch(object? sender, SessionSwitchEventArgs e)
+    {
+        _controller.ForceLocal();
+        _controller.ForgetHeldKeys();
+    }
+
+    void ApplyLayout()
+    {
+        _platform.RefreshPin();
+        var screens = Screen.AllScreens;
+        var bounds = screens.Select(s => s.Bounds).ToArray();
+        var edge = screens.FirstOrDefault(s => s.DeviceName == Settings.EdgeScreen) ?? screens.MinBy(s => s.Bounds.Top)!;
+        _controller.SetLayout(bounds, edge.Bounds, Settings.Side);
+
+        _edges.DropDownItems.Clear();
+        foreach (var screen in screens.OrderBy(s => s.Bounds.Top).ThenBy(s => s.Bounds.Left))
+        {
+            foreach (var side in EdgeMap.FreeSides(bounds, screen.Bounds))
+            {
+                _edges.DropDownItems.Add(new ToolStripMenuItem($"{ScreenName(screen)} {SideName(side)}", null, (_, _) =>
+                {
+                    (Settings.EdgeScreen, Settings.Side) = (screen.DeviceName, side);
+                    Settings.Save();
+                    ApplyLayout();
+                }) { Checked = screen.DeviceName == edge.DeviceName && side == Settings.Side });
+            }
+        }
+    }
+
+    static string SideName(Side side) => side switch { Side.Left => "왼쪽", Side.Right => "오른쪽", Side.Top => "위", _ => "아래" };
+
+    static string ScreenName(Screen screen)
+    {
+        var (b, p) = (screen.Bounds, Screen.PrimaryScreen!.Bounds);
+        if (screen.Primary) return "주 모니터의";
+        string where = b.Bottom <= p.Top ? "위" : b.Top >= p.Bottom ? "아래" : b.Right <= p.Left ? "왼쪽" : "오른쪽";
+        return $"{where} 모니터({b.Width}x{b.Height})의";
+    }
+
+    protected override void ExitThreadCore()
+    {
+        SystemEvents.DisplaySettingsChanged -= OnDisplayChanged;
+        SystemEvents.SessionSwitch -= OnSessionSwitch;
+        _controller.ForceLocal();
+        _hook.Dispose();
+        base.ExitThreadCore();
+        _platform.Dispose();
+    }
+}
+
+sealed class LaptopApp : TrayApp
+{
+    readonly HostLink _link;
+    readonly InputReceiver _receiver;
+    ShowCodeForm? _form;
+
+    public LaptopApp(Settings settings, X509Certificate2 identity) : base(settings, identity)
+    {
+        Menu.Items.Add("등록 코드 보기...", null, (_, _) => ShowPairing());
+        AddCommonMenu();
+        AllowThroughFirewall(); // before listening, or Windows shows its own, more confusing prompt
+
+        _receiver = new InputReceiver(new Injector(), () => SystemInformation.VirtualScreen, m => Current?.Send(m));
+        _link = new HostLink(identity, Environment.MachineName, () => Settings.PeerFingerprint,
+            fingerprint => Ui.Invoke(() => OnPaired(fingerprint)), IPAddress.Any, settings.Port);
+        _link.Connected += c =>
+        {
+            c.Received += _receiver.Handle;
+            OnConnected(c);
+        };
+        _link.Disconnected += () =>
+        {
+            _receiver.Reset();
+            OnDisconnected();
+        };
+        try { _link.Start(); }
+        catch (SocketException)
+        {
+            MessageBox.Show($"포트 {settings.Port}을(를) 다른 프로그램이 쓰고 있어서 연결을 받을 수 없어요.", "Desk Bridge");
+            return;
+        }
+        Link = Task.Run(() => _link.RunAsync(Stop.Token));
+        if (settings.PeerFingerprint is null) ShowPairing();
+    }
+
+    void OnPaired(string fingerprint)
+    {
+        Settings.PeerFingerprint = fingerprint;
+        Settings.Save();
+        _form?.Close();
+        Notify("컴퓨터 등록이 끝났어요. 곧 연결돼요.");
+    }
+
+    void ShowPairing()
+    {
+        _form?.Close();
+        _link.Pairing = new PairingSession(TimeProvider.System);
+        _form = new ShowCodeForm(_link.Pairing.Code, ShowCodeForm.LocalAddress());
+        _form.FormClosed += (_, _) => _link.Pairing = null;
+        _form.Show();
+    }
+
+    protected override void ExitThreadCore()
+    {
+        base.ExitThreadCore();
+        _receiver.Reset(); // never leave a key held down after closing
+    }
+
+    void AllowThroughFirewall()
+    {
+        string exe = Environment.ProcessPath!;
+        if (Settings.FirewallExe == exe) return;
+        MessageBox.Show("컴퓨터가 이 노트북에 연결할 수 있도록 방화벽 규칙을 하나 추가할게요.\n집처럼 '개인'으로 설정된 네트워크에서만 허용돼요.\n\n다음 창에서 '예'를 눌러 주세요.", "Desk Bridge");
+        string rule = $"advfirewall firewall add rule name=\"Desk Bridge\" dir=in action=allow protocol=TCP localport={Settings.Port} profile=private remoteip=localsubnet program=\"{exe}\"";
+        try
+        {
+            using var process = Process.Start(new ProcessStartInfo("netsh.exe", rule) { Verb = "runas", UseShellExecute = true, WindowStyle = ProcessWindowStyle.Hidden })!;
+            process.WaitForExit();
+            if (process.ExitCode == 0)
+            {
+                Settings.FirewallExe = exe;
+                Settings.Save();
+                return;
+            }
+        }
+        catch (Win32Exception) { } // the user said no
+        Notify("방화벽 규칙을 추가하지 못했어요. 컴퓨터에서 연결이 안 되면 프로그램을 다시 실행해 허용해 주세요.");
+    }
+}
