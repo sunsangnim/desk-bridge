@@ -14,7 +14,7 @@ public sealed class Card : FlowLayoutPanel
         WrapContents = false;
         AutoSize = true;
         AutoSizeMode = AutoSizeMode.GrowAndShrink;
-        Padding = new Padding(16, 14, 16, 6);
+        Padding = new Padding(20, 16, 20, 4);
         BackColor = theme.Card;
         DoubleBuffered = true;
         ResizeRedraw = true;
@@ -23,7 +23,7 @@ public sealed class Card : FlowLayoutPanel
     protected override void OnPaintBackground(PaintEventArgs e)
     {
         e.Graphics.Clear(_theme.Window);
-        Draw.Fill(e.Graphics, new RectangleF(0.5f, 0.5f, Width - 1, Height - 1), LogicalToDeviceUnits(8), _theme.Card, _theme.Border);
+        Draw.Fill(e.Graphics, new RectangleF(0.5f, 0.5f, Width - 1, Height - 1), LogicalToDeviceUnits(12), _theme.Card, _theme.Border);
     }
 }
 
@@ -39,7 +39,7 @@ public sealed class StatusHeader : Control
     {
         _theme = theme;
         Font = font;
-        _title = new Font(font.FontFamily, 14, FontStyle.Bold);
+        _title = new Font(font.FontFamily, 15, FontStyle.Bold);
         DoubleBuffered = true;
         Size = new Size(StackForm.ContentWidth, 56);
         AccessibleRole = AccessibleRole.StaticText;
@@ -54,11 +54,13 @@ public sealed class StatusHeader : Control
 
     protected override void OnPaint(PaintEventArgs e)
     {
-        int dot = LogicalToDeviceUnits(12), left = LogicalToDeviceUnits(30), half = Height / 2;
+        int tile = LogicalToDeviceUnits(48), left = LogicalToDeviceUnits(62), half = Height / 2;
+        int top = half - tile / 2;
         var color = _connected ? _theme.Accent : _theme.Muted;
-        var circle = new RectangleF(LogicalToDeviceUnits(8), half / 2f - dot / 2f + LogicalToDeviceUnits(2), dot, dot);
-        if (_connected) Draw.Fill(e.Graphics, RectangleF.Inflate(circle, dot / 3f, dot / 3f), dot, Color.FromArgb(50, color));
-        Draw.Fill(e.Graphics, circle, dot, color);
+        Draw.Fill(e.Graphics, new(0, top, tile, tile), tile / 3f, Theme.Mix(_theme.Window, color, .12f));
+        Draw.Device(e.Graphics, new(tile / 4f, top + tile / 4f, tile / 2f, tile / 2f), color, false);
+        float dot = tile / 4f;
+        Draw.Fill(e.Graphics, new(tile - dot, top + tile - dot, dot, dot), dot / 2, color, _theme.Window, dot / 5);
         TextRenderer.DrawText(e.Graphics, Text, _title, new Rectangle(left, 0, Width - left, half + LogicalToDeviceUnits(2)), _theme.Text, Draw.Line);
         TextRenderer.DrawText(e.Graphics, _detail, Font, new Rectangle(left, half, Width - left, half), _theme.Muted, Draw.Line);
     }
@@ -82,7 +84,7 @@ public sealed class ToggleRow : CheckBox
         Text = AccessibleName = text;
         Checked = on;
         AutoSize = false;
-        Size = new Size(StackForm.CardWidth, 32);
+        Size = new Size(StackForm.CardWidth, 34);
         Cursor = Cursors.Hand;
         SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
     }
@@ -98,7 +100,7 @@ public sealed class ToggleRow : CheckBox
         TextRenderer.DrawText(g, Text, Font, new Rectangle(0, 0, textWidth, Height), _theme.Text, Draw.Line);
 
         var track = new RectangleF(Width - w - 1.5f, (Height - h) / 2f, w, h);
-        float knob = h * (_hover ? 0.7f : 0.6f), inset = (h - knob) / 2;
+        float knob = h * (Capture && _hover ? .78f : _hover ? 0.7f : 0.6f), inset = (h - knob) / 2;
         if (Checked)
         {
             Draw.Fill(g, track, h / 2f, _theme.Accent);
@@ -201,12 +203,12 @@ public sealed class SliderRow : Control
         TextRenderer.DrawText(g, $"{_value}%", Font, top, _theme.Accent, Draw.Line | TextFormatFlags.Right);
 
         float y = Height * 0.72f, h = LogicalToDeviceUnits(4), x = X(_value), knob = Knob;
-        var rail = Theme.Mix(_theme.Card, _theme.Text, 0.22f);
+        var rail = Theme.Mix(_theme.Card, _theme.Text, SystemInformation.HighContrast ? 1 : 0.32f);
         Draw.Fill(g, new RectangleF(X(100) - 1, y - h * 2, 2, h * 4), 1, rail);
         Draw.Fill(g, new RectangleF(knob / 2, y - h / 2, Width - knob, h), h / 2, rail);
         Draw.Fill(g, new RectangleF(knob / 2, y - h / 2, Math.Max(h, x - knob / 2), h), h / 2, _theme.Accent);
         Draw.Fill(g, new RectangleF(x - knob / 2 + 0.5f, y - knob / 2, knob - 1, knob - 1), knob / 2, _theme.Card, Focused ? _theme.Text : _theme.Border);
-        float dot = knob * (_hover ? 0.62f : 0.5f);
+        float dot = knob * (Capture ? .4f : _hover ? 0.62f : 0.5f);
         Draw.Fill(g, new RectangleF(x - dot / 2, y - dot / 2 - 0.5f, dot, dot), dot / 2, _theme.Accent);
     }
 }
@@ -219,12 +221,20 @@ public sealed class FlatButton : Button
     readonly string? _detail;
     bool _hover, _pressed;
 
+    public bool Laptop { get; set; }
+
+    protected override void OnTextChanged(EventArgs e)
+    {
+        base.OnTextChanged(e);
+        AccessibleName = Text;
+    }
+
     public FlatButton(Theme theme, string text, bool primary = false, string? detail = null)
     {
         (_theme, _primary, _detail) = (theme, primary, detail);
         Text = AccessibleName = text;
         AccessibleDescription = detail;
-        Size = new Size(StackForm.CardWidth, detail is null ? 38 : 64);
+        Size = new Size(StackForm.CardWidth, detail is null ? 42 : 84);
         Cursor = Cursors.Hand;
         SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
     }
@@ -245,17 +255,21 @@ public sealed class FlatButton : Button
         if (!Enabled) (fill, ink) = (Theme.Mix(behind, _theme.Muted, 0.2f), _theme.Muted);
         bool focus = Focused && ShowFocusCues;
         var r = new RectangleF(1, 1, Width - 2.5f, Height - 2.5f);
-        Draw.Fill(g, r, LogicalToDeviceUnits(6), fill, focus ? _theme.Text : _primary ? fill : _theme.Border, focus ? 2 : 1);
+        Draw.Fill(g, r, LogicalToDeviceUnits(_detail is null ? 8 : 12), fill, focus ? _theme.Text : _primary ? fill : _theme.Border, focus ? 2 : 1);
 
         if (_detail is null)
         {
             TextRenderer.DrawText(g, Text, Font, ClientRectangle, ink, Draw.Line | TextFormatFlags.HorizontalCenter);
             return;
         }
-        int pad = LogicalToDeviceUnits(16), half = Height / 2;
-        using var bold = new Font(Font, FontStyle.Bold);
-        TextRenderer.DrawText(g, Text, bold, new Rectangle(pad, pad / 3, Width - 2 * pad, half - pad / 3), ink, Draw.Line);
-        TextRenderer.DrawText(g, _detail, Font, new Rectangle(pad, half, Width - 2 * pad, half - pad / 3), _primary ? ink : _theme.Muted, Draw.Line);
+        int unit = LogicalToDeviceUnits(4), pad = unit * 18, half = Height / 2;
+        Draw.Fill(g, new(unit * 4, half - unit * 5, unit * 10, unit * 10), unit * 3, _theme.Inset);
+        Draw.Device(g, new(unit * 6, half - unit * 3, unit * 6, unit * 6), _theme.Accent, Laptop);
+        using var arrow = new Pen(_theme.Muted, unit * .45f);
+        g.DrawLines(arrow, new Point[] { new(Width - unit * 6, half - unit), new(Width - unit * 5, half), new(Width - unit * 6, half + unit) });
+        using var bold = new Font(Font.FontFamily, 11, FontStyle.Bold);
+        TextRenderer.DrawText(g, Text, bold, new Rectangle(pad, unit * 3, Width - pad - unit * 9, half - unit * 3), ink, Draw.Line);
+        TextRenderer.DrawText(g, _detail, Font, new Rectangle(pad, half, Width - pad - unit * 9, half - unit * 3), _primary ? ink : _theme.Muted, Draw.Line);
     }
 }
 
@@ -276,7 +290,7 @@ public sealed class InputBox : Panel
             PlaceholderText = placeholder, CharacterCasing = upper ? CharacterCasing.Upper : CharacterCasing.Normal,
         };
         Controls.Add(Box);
-        Size = new Size(StackForm.CardWidth, 38); // after the box exists, because this lays it out
+        Size = new Size(StackForm.CardWidth, 44); // after the box exists, because this lays it out
         Box.GotFocus += (_, _) => Invalidate();
         Box.LostFocus += (_, _) => Invalidate();
         Click += (_, _) => Box.Focus();
@@ -292,7 +306,7 @@ public sealed class InputBox : Panel
     protected override void OnPaintBackground(PaintEventArgs e)
     {
         e.Graphics.Clear(_theme.Card);
-        Draw.Fill(e.Graphics, new RectangleF(1, 1, Width - 2.5f, Height - 2.5f), LogicalToDeviceUnits(6), _theme.Inset,
+        Draw.Fill(e.Graphics, new RectangleF(1, 1, Width - 2.5f, Height - 2.5f), LogicalToDeviceUnits(8), _theme.Inset,
             Box.Focused ? _theme.Accent : _theme.Border, Box.Focused ? 1.8f : 1);
     }
 }

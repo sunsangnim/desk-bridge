@@ -151,7 +151,13 @@ public sealed class LayoutPicker : Control
         var g = e.Graphics;
         g.Clear(_theme.Card);
         bool focus = Focused && ShowFocusCues;
-        Draw.Fill(g, new RectangleF(1, 1, Width - 2.5f, Height - 2.5f), LogicalToDeviceUnits(6), _theme.Inset, focus ? _theme.Text : _theme.Border);
+        Draw.Fill(g, new RectangleF(1, 1, Width - 2.5f, Height - 2.5f), LogicalToDeviceUnits(9), _theme.Inset, focus ? _theme.Text : _theme.Border, focus ? 2 : 1);
+        int pitch = LogicalToDeviceUnits(16);
+        using var dot = new SolidBrush(Theme.Mix(_theme.Inset, _theme.Muted, .24f));
+        if (!SystemInformation.HighContrast)
+            for (int y = pitch; y < Height - pitch / 2; y += pitch)
+                for (int x = pitch; x < Width - pitch / 2; x += pitch)
+                    g.FillEllipse(dot, x, y, pitch / 10f, pitch / 10f);
         if (_screens.Length == 0) return;
 
         for (int i = 0; i < _screens.Length; i++)
@@ -170,7 +176,7 @@ public sealed class LayoutPicker : Control
             Box(g, _dragged, Color.FromArgb(190, _theme.Accent), _theme.OnAccent, "노트북");
         }
 
-        using var edge = new Pen(Color.FromArgb(245, 158, 11), LogicalToDeviceUnits(4)) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+        using var edge = new Pen(SystemInformation.HighContrast ? _theme.Text : Color.FromArgb(45, 199, 178), LogicalToDeviceUnits(3)) { StartCap = LineCap.Round, EndCap = LineCap.Round };
         foreach (var t in Placement.Touching(_screens, place))
         {
             var (from, to) = t.Side switch
@@ -186,12 +192,19 @@ public sealed class LayoutPicker : Control
 
     void Box(Graphics g, Rectangle world, Color fill, Color ink, string text, string? detail = null)
     {
-        var r = RectangleF.Inflate(ToView(world), -1.5f, -1.5f);
-        Draw.Fill(g, r, LogicalToDeviceUnits(4), fill);
+        var r = RectangleF.Inflate(ToView(world), -3, -3);
+        if (r.Width <= 0 || r.Height <= 0) return;
+        Draw.Fill(g, r, LogicalToDeviceUnits(7), fill);
         using var small = new Font(Font.FontFamily, 8);
         int line = Font.Height;
         var middle = Rectangle.Round(r);
-        const TextFormatFlags flags = TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix;
+        const TextFormatFlags flags = TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis;
+        if (detail is null && r.Height >= line * 2.4f)
+        {
+            int icon = LogicalToDeviceUnits(21);
+            Draw.Device(g, new(middle.X + (middle.Width - icon) / 2f, middle.Y + middle.Height / 2f - icon, icon, icon), ink, true);
+            middle.Y += icon / 2;
+        }
         if (detail is null || r.Height < line * 2.2f)
         {
             TextRenderer.DrawText(g, text, Font, middle, ink, flags);

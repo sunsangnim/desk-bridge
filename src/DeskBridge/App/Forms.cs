@@ -8,13 +8,13 @@ namespace DeskBridge.App;
 /// <summary>A themed window that stacks headers and cards and sizes itself to them.</summary>
 public abstract class StackForm : Form
 {
-    public const int ContentWidth = 460, CardWidth = ContentWidth - 32;
+    public const int ContentWidth = 476, CardWidth = ContentWidth - 40;
 
     protected readonly Theme Theme = Theme.Current;
     readonly FlowLayoutPanel _stack = new()
     {
         FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true,
-        AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = new Padding(20, 18, 20, 8),
+        AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = new Padding(24, 20, 24, 10),
     };
 
     protected StackForm(string title)
@@ -52,7 +52,7 @@ public abstract class StackForm : Form
     protected Card AddCard(string? title = null)
     {
         var card = Add(new Card(Theme));
-        if (title is not null) AddText(title, card, bold: true, gap: 4);
+        if (title is not null) AddText(title, card, bold: true, gap: 10);
         return card;
     }
 
@@ -88,11 +88,10 @@ public sealed class RoleForm : StackForm
 
     public RoleForm() : base("Desk Bridge")
     {
-        AddText("이 기기는 어느 쪽인가요?", bold: true, size: 15, gap: 4);
+        AddText("이 기기는 어느 쪽인가요?", bold: true, size: 16, gap: 6);
         AddText("두 기기에서 모두 실행하고 서로 다른 쪽을 골라 주세요.", muted: true);
-        var card = AddCard();
-        AddButton(card, "컴퓨터", () => Choose(Role.Pc), detail: "키보드와 마우스가 있는 쪽이에요");
-        AddButton(card, "노트북", () => Choose(Role.Laptop), detail: "컴퓨터의 키보드와 마우스로 조작할 쪽이에요");
+        AddButton(null, "컴퓨터", () => Choose(Role.Pc), detail: "키보드와 마우스가 있는 쪽이에요");
+        AddButton(null, "노트북", () => Choose(Role.Laptop), detail: "컴퓨터의 키보드와 마우스로 조작할 쪽이에요").Laptop = true;
         Finish();
     }
 
@@ -110,13 +109,13 @@ public sealed class ShowCodeForm : StackForm
 
     public ShowCodeForm(Func<string> newCode, string address) : base("컴퓨터 등록")
     {
-        AddText("컴퓨터에 이 내용을 입력하세요", bold: true, size: 15, gap: 4);
+        AddText("컴퓨터에 이 내용을 입력하세요", bold: true, size: 16, gap: 6);
         AddText("컴퓨터에서 Desk Bridge를 실행하면 입력하는 창이 나와요.", muted: true);
         var card = AddCard();
         AddText("주소", card, muted: true, gap: 2);
-        AddValue(card, address);
+        AddValue(card, "주소", address);
         AddText("등록 코드", card, muted: true, gap: 2);
-        var code = AddValue(card, newCode());
+        var code = AddValue(card, "등록 코드", newCode());
         var remaining = AddText(" ", card, muted: true);
         DateTime expires = DateTime.UtcNow + PairingSession.Lifetime;
         void Tick()
@@ -125,7 +124,7 @@ public sealed class ShowCodeForm : StackForm
             bool valid = left > TimeSpan.Zero;
             remaining.Text = valid ? $"{(int)left.TotalMinutes}:{left.Seconds:00} 남았어요. 한 번만 쓸 수 있어요." : "코드가 만료됐어요. 새 코드를 만들어 주세요.";
             remaining.ForeColor = valid ? Theme.Muted : Theme.Error;
-            code.ForeColor = valid ? Theme.Text : Theme.Muted;
+            code.ForeColor = valid ? Theme.Accent : Theme.Muted;
         }
         AddButton(card, "새 코드 만들기", () =>
         {
@@ -140,11 +139,16 @@ public sealed class ShowCodeForm : StackForm
         Finish();
     }
 
-    TextBox AddValue(Card card, string text) => Add(new TextBox
+    TextBox AddValue(Card card, string name, string text)
     {
-        Text = text, ReadOnly = true, BorderStyle = BorderStyle.None, Width = CardWidth, TabStop = false,
-        BackColor = Theme.Card, ForeColor = Theme.Text, Font = new Font("Consolas", 20, FontStyle.Bold),
-    }, card);
+        var box = Add(new TextBox
+        {
+            Text = text, AccessibleName = name, ReadOnly = true, BorderStyle = BorderStyle.None, Width = CardWidth,
+            BackColor = Theme.Card, ForeColor = Theme.Text, Font = new Font("Consolas", 19, FontStyle.Bold),
+        }, card);
+        box.Select(0, 0);
+        return box;
+    }
 
     protected override void Dispose(bool disposing)
     {
@@ -173,15 +177,20 @@ public sealed class EnterCodeForm : StackForm
 {
     public EnterCodeForm(Func<string, string, Task> pair) : base("노트북 등록")
     {
-        AddText("노트북에 보이는 내용을 입력하세요", bold: true, size: 15, gap: 4);
+        AddText("노트북에 보이는 내용을 입력하세요", bold: true, size: 16, gap: 6);
         AddText("노트북에서 Desk Bridge를 실행하면 주소와 코드가 나와요.", muted: true);
         var card = AddCard();
         AddText("주소", card, gap: 4);
         var address = Add(new InputBox(Theme, "주소", "192.168.0.12"), card).Box;
         AddText("등록 코드", card, gap: 4);
         var code = Add(new InputBox(Theme, "등록 코드", "XXXX-XXXX-XXXX-XXXX", upper: true), card).Box;
-        var status = AddText(" ", card, muted: true);
-        void Say(string text, bool error) => (status.Text, status.ForeColor) = (text, error ? Theme.Error : Theme.Muted);
+        var status = AddText("", card, muted: true);
+        status.Visible = false;
+        void Say(string text, bool error)
+        {
+            (status.Text, status.ForeColor) = (text, error ? Theme.Error : Theme.Muted);
+            status.Visible = true;
+        }
 
         FlatButton button = null!;
         button = AddButton(card, "등록", async () =>
@@ -220,9 +229,9 @@ public sealed class LaptopForm : StackForm
         _header = AddHeader();
         var card = AddCard();
         AddToggle(card, "윈도우 시작할 때 자동 실행", autoStart, setAutoStart);
-        AddButton(card, "컴퓨터 등록 코드 보기", pair);
-        AddText("노트북 위치와 마우스 속도는 컴퓨터의 Desk Bridge에서 바꿔요.", muted: true, gap: 4);
-        AddText($"버전 {AppVersion.Text}  ·  컴퓨터와 연결되면 자동으로 업데이트돼요.", muted: true);
+        AddButton(card, "컴퓨터 등록 코드 보기", pair, primary: true);
+        AddText("노트북 위치와 마우스 속도는 컴퓨터의 Desk Bridge에서 바꿔요.", muted: true, size: 9.5f, gap: 4);
+        AddText($"버전 {AppVersion.Text}  ·  컴퓨터와 연결되면 자동으로 업데이트돼요.", muted: true, size: 9.5f);
         Finish();
     }
 

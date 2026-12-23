@@ -1,32 +1,28 @@
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
+using DeskBridge.Core;
 using DeskBridge.Win;
 
 namespace DeskBridge.App;
 
-/// <summary>
-/// A panel at the screen edge that takes files dragged towards the other device.
-/// Windows does not tell which drags carry files until they are over a window of ours, so it opens
-/// practically invisible and only shows itself when files arrive.
-/// </summary>
 public class DropZone : Form
 {
-    const double Hidden = 0.01;
-    readonly string _peer;
     readonly Action<string[]> _dropped;
-    readonly System.Windows.Forms.Timer _close = new() { Interval = 500 }; // the drop itself comes just after the button is let go
+    readonly System.Windows.Forms.Timer _close = new() { Interval = 500 }; // the drop arrives just after release
     Theme _theme = Theme.Current;
+    Side _side;
+    Point _at;
+    public bool Highlighted { get; private set; }
 
-    /// <param name="peer">The other device with its particle, such as "노트북으로".</param>
     public DropZone(string peer, Action<string[]> dropped)
     {
-        (_peer, _dropped) = (peer, dropped);
+        AccessibleName = $"{peer} 보내기";
+        _dropped = dropped;
         FormBorderStyle = FormBorderStyle.None;
         ShowInTaskbar = false;
         StartPosition = FormStartPosition.Manual;
         AutoScaleMode = AutoScaleMode.None;
-        Font = new Font("Malgun Gothic", 11);
-        Opacity = Hidden;
         AllowDrop = true;
-        DoubleBuffered = true;
         _close.Tick += (_, _) => CloseZone();
     }
 
@@ -37,28 +33,33 @@ public class DropZone : Form
         get
         {
             var p = base.CreateParams;
-            p.ExStyle |= 0x08000000 | 0x80 | 0x8; // no activate, tool window, topmost
+            p.ExStyle |= 0x08000000 | 0x80 | 0x8 | 0x80000; // no activate, tool window, topmost, layered
             return p;
         }
     }
 
-    /// <summary>Open under the cursor, against the edge it is being pushed to.</summary>
-    public void Offer(Point at)
+    public void Offer(Point at, Side side)
     {
         _close.Stop();
+        _side = side;
         _theme = Theme.Current;
-        Opacity = Hidden;
+        Highlighted = false;
         var screen = Screen.FromPoint(at).Bounds;
-        Location = screen.Location; // first, so the size uses that monitor's scale
-        Bounds = Place(screen, at, new Size(LogicalToDeviceUnits(240), LogicalToDeviceUnits(140)));
-        Show();
+        _ = Handle;
+        Location = screen.Location; // adopt the target DPI before measuring
+        Bounds = Place(screen, side, LogicalToDeviceUnits(88));
+        if (Render()) Show();
+        else Hide();
     }
 
-    public static Rectangle Place(Rectangle screen, Point at, Size size) => new(
-        Math.Clamp(at.X - size.Width / 2, screen.Left, screen.Right - size.Width),
-        Math.Clamp(at.Y - size.Height / 2, screen.Top, screen.Bottom - size.Height), size.Width, size.Height);
+    public static Rectangle Place(Rectangle screen, Side side, int depth) => side switch
+    {
+        Side.Left => screen with { Width = depth },
+        Side.Right => screen with { X = screen.Right - depth, Width = depth },
+        Side.Top => screen with { Height = depth },
+        _ => screen with { Y = screen.Bottom - depth, Height = depth },
+    };
 
-    /// <summary>The button was let go.</summary>
     public void Finish()
     {
         if (Visible) _close.Start();
@@ -68,33 +69,95 @@ public class DropZone : Form
     {
         _close.Stop();
         Hide();
-        Opacity = Hidden;
+        Highlighted = false;
     }
+
+    static string[]? Files(DragEventArgs e) =>
+        e.AllowedEffect.HasFlag(DragDropEffects.Copy) && e.Data is { } data ? ClipboardSync.ReadFiles(data) : null;
 
     protected override void OnDragEnter(DragEventArgs e)
     {
         base.OnDragEnter(e);
-        bool takes = e.Data is { } data && ClipboardSync.ReadFiles(data) is not null && e.AllowedEffect.HasFlag(DragDropEffects.Copy);
-        e.Effect = takes ? DragDropEffects.Copy : DragDropEffects.None;
-        if (takes) Opacity = 0.96;
+        Highlighted = Files(e) is not null;
+        e.Effect = Highlighted ? DragDropEffects.Copy : DragDropEffects.None;
+        _at = new(e.X - Left, e.Y - Top);
+        if (Visible) Render();
+    }
+
+    protected override void OnDragOver(DragEventArgs e)
+    {
+        base.OnDragOver(e);
+        e.Effect = Highlighted && e.AllowedEffect.HasFlag(DragDropEffects.Copy) ? DragDropEffects.Copy : DragDropEffects.None;
+    }
+
+    protected override void OnDragLeave(EventArgs e)
+    {
+        base.OnDragLeave(e);
+        Highlighted = false;
+        if (Visible) Render();
     }
 
     protected override void OnDragDrop(DragEventArgs e)
     {
         base.OnDragDrop(e);
-        var files = e.Data is { } data ? ClipboardSync.ReadFiles(data) : null;
+        var files = Files(e);
+        e.Effect = files is null ? DragDropEffects.None : DragDropEffects.Copy;
         CloseZone();
         if (files is not null) _dropped(files);
     }
 
-    protected override void OnPaint(PaintEventArgs e)
+    public static Bitmap Surface(Size size, Side side, Theme theme, Point? cursor)
     {
-        e.Graphics.Clear(_theme.Card);
-        using var pen = new Pen(_theme.Accent, LogicalToDeviceUnits(2)) { DashStyle = System.Drawing.Drawing2D.DashStyle.Dash };
-        int gap = LogicalToDeviceUnits(8);
-        e.Graphics.DrawRectangle(pen, gap, gap, Width - gap * 2, Height - gap * 2);
-        TextRenderer.DrawText(e.Graphics, $"여기에 놓으면\n{_peer} 보내요", Font, ClientRectangle, _theme.Text,
-            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+        var bitmap = new Bitmap(size.Width, size.Height, PixelFormat.Format32bppPArgb);
+        using var g = Graphics.FromImage(bitmap);
+        g.Clear(Color.FromArgb(1, theme.Accent)); // fully transparent pixels cannot receive DragEnter
+        if (cursor is not { } p) return bitmap;
+
+        bool vertical = side is Side.Left or Side.Right;
+        int depth = vertical ? size.Width : size.Height, length = vertical ? size.Height : size.Width;
+        float along = Math.Clamp(vertical ? p.Y : p.X, depth / 4, length - depth / 4);
+        PointF Map(float x, float y) => side switch
+        {
+            Side.Left => new(x, y),
+            Side.Right => new(size.Width - x, y),
+            Side.Top => new(y, x),
+            _ => new(y, size.Height - x),
+        };
+
+        using var glow = new LinearGradientBrush(Map(0, 0), Map(depth, 0), Color.FromArgb(150, theme.Accent), Color.FromArgb(0, theme.Accent));
+        glow.Blend = new Blend { Positions = [0, .12f, .36f, .7f, 1], Factors = [0, .38f, .75f, .96f, 1] };
+        g.FillRectangle(glow, 0, 0, size.Width, size.Height);
+        using var rim = new Pen(theme.Accent, depth / 22f);
+        g.DrawLine(rim, Map(0, 0), Map(0, length));
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        float u = depth / 88f;
+        using var pen = new Pen(theme.OnAccent, 2 * u) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
+        var center = Map(28 * u, along);
+        Draw.Fill(g, new(center.X - 14 * u, center.Y - 14 * u, 28 * u, 28 * u), 14 * u, theme.Accent);
+        g.DrawLines(pen, new PointF[] { Map(30 * u, along - 5 * u), Map(25 * u, along), Map(30 * u, along + 5 * u) });
+        return bitmap;
+    }
+
+    bool Render()
+    {
+        using var bitmap = Surface(Size, _side, _theme, Highlighted ? _at : null);
+        var handle = bitmap.GetHbitmap(Color.FromArgb(0));
+        var dc = Native.CreateCompatibleDC(0);
+        var old = Native.SelectObject(dc, handle);
+        try
+        {
+            var at = Location;
+            var size = Size;
+            var origin = Point.Empty;
+            var blend = new Native.BLENDFUNCTION { Alpha = 255, Format = 1 };
+            return Native.UpdateLayeredWindow(Handle, 0, ref at, ref size, dc, ref origin, 0, ref blend, 2);
+        }
+        finally
+        {
+            Native.SelectObject(dc, old);
+            Native.DeleteObject(handle);
+            Native.DeleteDC(dc);
+        }
     }
 
     protected override void Dispose(bool disposing)

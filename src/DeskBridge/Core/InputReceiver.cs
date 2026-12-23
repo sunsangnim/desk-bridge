@@ -23,7 +23,7 @@ public sealed class InputReceiver(IInjector injector, Func<Rectangle> bounds, Ac
     public event Action? Ended;
 
     /// <summary>Something is being dragged against the PC's edge, at this point; null when the button is let go. Raised while locked.</summary>
-    public event Action<Point?>? DragAtEdge;
+    public event Action<(Point At, Side Side)?>? DragAtEdge;
     bool _dragAtEdge;
 
     /// <summary>The PC is controlling this laptop right now.</summary>
@@ -77,7 +77,7 @@ public sealed class InputReceiver(IInjector injector, Func<Rectangle> bounds, Ac
         if (beyond && !_dragAtEdge && _buttons.Contains(MouseButton.Left))
         {
             _dragAtEdge = true;
-            DragAtEdge?.Invoke(clamped);
+            DragAtEdge?.Invoke((clamped, _side));
         }
         if (beyond && _buttons.Count == 0)
         {

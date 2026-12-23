@@ -7,10 +7,10 @@ namespace DeskBridge.App;
 /// <summary>Colors for the light or dark app mode chosen in Windows.</summary>
 public sealed record Theme(bool Dark, Color Window, Color Card, Color Border, Color Text, Color Muted, Color Accent, Color OnAccent, Color Inset, Color Screen, Color OnScreen, Color Error)
 {
-    public static readonly Theme Light = new(false, Hex(0xF3F4F6), Hex(0xFFFFFF), Hex(0xE1E4E8), Hex(0x1B1D21), Hex(0x5F6670),
-        Hex(0x0B7F51), Color.White, Hex(0xEEF0F3), Hex(0x3A414B), Color.White, Hex(0xB3261E));
-    public static readonly Theme DarkMode = new(true, Hex(0x1E1F22), Hex(0x2A2C30), Hex(0x3C3F45), Hex(0xF1F2F4), Hex(0xA9AFB9),
-        Hex(0x35C288), Hex(0x0A1F15), Hex(0x212326), Hex(0x565E6B), Color.White, Hex(0xFF8A80));
+    public static readonly Theme Light = new(false, Hex(0xF3F6F8), Hex(0xFFFFFF), Hex(0xD9E1E6), Hex(0x172733), Hex(0x526675),
+        Hex(0x006F69), Color.White, Hex(0xEDF3F6), Hex(0x334C63), Color.White, Hex(0xB3261E));
+    public static readonly Theme DarkMode = new(true, Hex(0x151C23), Hex(0x202A34), Hex(0x354450), Hex(0xF0F6FB), Hex(0xAFC0CE),
+        Hex(0x51D9C2), Hex(0x062E2C), Hex(0x18212A), Hex(0x415D76), Color.White, Hex(0xFF8A80));
 
     static Theme? _forced;
 
@@ -79,6 +79,21 @@ static class Draw
         g.DrawPath(pen, path);
     }
 
+    public static void Device(Graphics g, RectangleF bounds, Color color, bool laptop)
+    {
+        float u = bounds.Width / 24;
+        var state = g.Save();
+        g.TranslateTransform(bounds.X, bounds.Y);
+        g.ScaleTransform(u, u);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        using var pen = new Pen(color, 1.7f) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+        using var screen = Round(new(laptop ? 4 : 2, 4, laptop ? 16 : 20, 13), 2);
+        g.DrawPath(pen, screen);
+        if (!laptop) g.DrawLine(pen, 12, 17, 12, 20);
+        g.DrawLine(pen, laptop ? 2 : 8, 20, laptop ? 22 : 16, 20);
+        g.Restore(state);
+    }
+
     public const TextFormatFlags Line = TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding;
 }
 
@@ -101,12 +116,21 @@ sealed class ThemedMenuRenderer(Theme theme) : ToolStripProfessionalRenderer(new
         public override Color ButtonSelectedBorder => t.Card;
     }
 
+    protected override void OnRenderMenuItemBackground(ToolStripItemRenderEventArgs e)
+    {
+        if (!e.Item.Selected || !e.Item.Enabled) return;
+        int pad = e.Item.Height / 8;
+        Draw.Fill(e.Graphics, new(pad, 1, (e.ToolStrip?.Width ?? e.Item.Width) - 2 * pad, e.Item.Height - 2), pad + 2,
+            SystemInformation.HighContrast ? theme.Accent : Theme.Mix(theme.Card, theme.Accent, theme.Dark ? .18f : .1f));
+    }
+
     protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
     {
-        e.TextColor = e.Item.Enabled ? theme.Text : theme.Muted;
-        base.OnRenderItemText(e);
+        e.TextColor = !e.Item.Enabled ? theme.Muted : e.Item.Selected && SystemInformation.HighContrast ? theme.OnAccent : theme.Text;
+        var bounds = e.TextRectangle with { Y = 0, Height = e.Item.Height };
+        TextRenderer.DrawText(e.Graphics, e.Text, e.TextFont, bounds, e.TextColor, e.TextFormat | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
     }
 
     protected override void OnRenderItemCheck(ToolStripItemImageRenderEventArgs e) =>
-        TextRenderer.DrawText(e.Graphics, "✓", e.Item.Font, e.ImageRectangle, theme.Accent, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+        TextRenderer.DrawText(e.Graphics, "✓", e.Item.Font, e.ImageRectangle, e.Item.Selected && SystemInformation.HighContrast ? theme.OnAccent : theme.Accent, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
 }

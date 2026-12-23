@@ -91,13 +91,15 @@ public class WindowsTests
 
     sealed class Zone(Action<string[]> dropped) : DropZone("노트북으로", dropped)
     {
-        public DragDropEffects Bring(IDataObject data)
+        public DragDropEffects Bring(IDataObject data, DragDropEffects allowed = DragDropEffects.Copy | DragDropEffects.Move)
         {
-            var e = new DragEventArgs(data, 0, 0, 0, DragDropEffects.Copy | DragDropEffects.Move, DragDropEffects.None);
+            var e = new DragEventArgs(data, 0, 0, 0, allowed, DragDropEffects.None);
             OnDragEnter(e);
             return e.Effect;
         }
-        public void Drop(IDataObject data) => OnDragDrop(new DragEventArgs(data, 0, 0, 0, DragDropEffects.Copy, DragDropEffects.Copy));
+        public void LeaveZone() => OnDragLeave(EventArgs.Empty);
+        public void Drop(IDataObject data, DragDropEffects allowed = DragDropEffects.Copy) =>
+            OnDragDrop(new DragEventArgs(data, 0, 0, 0, allowed, DragDropEffects.Copy));
     }
 
     [Fact]
@@ -111,10 +113,17 @@ public class WindowsTests
                 string[]? got = null;
                 using var zone = new Zone(p => got = p);
                 Assert.Equal(DragDropEffects.None, zone.Bring(With((DataFormats.UnicodeText, "x"))));
-                Assert.True(zone.Opacity < 0.05);
+                Assert.False(zone.Highlighted);
                 var files = With((DataFormats.FileDrop, new[] { "C:\\a.txt" }));
                 Assert.Equal(DragDropEffects.Copy, zone.Bring(files)); // the original stays
-                Assert.True(zone.Opacity > 0.9);
+                Assert.True(zone.Highlighted);
+                zone.LeaveZone();
+                Assert.False(zone.Highlighted);
+                Assert.Equal(DragDropEffects.None, zone.Bring(files, DragDropEffects.Move));
+                zone.Drop(files, DragDropEffects.Move);
+                Assert.Null(got);
+                Assert.False(zone.Highlighted);
+                Assert.Equal(DragDropEffects.Copy, zone.Bring(files));
                 zone.Drop(files);
                 Assert.Equal("C:\\a.txt", Assert.Single(got!));
                 Assert.False(zone.Visible);
@@ -125,6 +134,29 @@ public class WindowsTests
         thread.Start();
         thread.Join();
         Assert.Null(error);
-        Assert.Equal(new Rectangle(1680, 0, 240, 140), DropZone.Place(new(0, 0, 1920, 1080), new(1925, 5), new(240, 140)));
+    }
+
+    [Theory]
+    [InlineData(Side.Left, -1920, -200, 132, 1080)]
+    [InlineData(Side.Right, -132, -200, 132, 1080)]
+    [InlineData(Side.Top, -1920, -200, 1920, 132)]
+    [InlineData(Side.Bottom, -1920, 748, 1920, 132)]
+    public void Drop_strip_covers_the_monitor_edge(Side side, int x, int y, int w, int h)
+    {
+        var strip = DropZone.Place(new(-1920, -200, 1920, 1080), side, 132);
+        Assert.Equal(new Rectangle(x, y, w, h), strip);
+        using var hidden = DropZone.Surface(strip.Size, side, Theme.Light, null);
+        using var glow = DropZone.Surface(strip.Size, side, Theme.DarkMode, new(w / 2, h / 2));
+        int Alpha(int i) => side switch
+        {
+            Side.Left => glow.GetPixel(i, 0).A,
+            Side.Right => glow.GetPixel(w - 1 - i, 0).A,
+            Side.Top => glow.GetPixel(0, i).A,
+            _ => glow.GetPixel(0, h - 1 - i).A,
+        };
+        Assert.Equal(1, hidden.GetPixel(0, 0).A);
+        Assert.Equal(1, hidden.GetPixel(w - 1, h - 1).A);
+        Assert.True(Alpha(0) > Alpha(32) && Alpha(32) > Alpha(80));
+        Assert.InRange(Alpha(131), 1, 3);
     }
 }

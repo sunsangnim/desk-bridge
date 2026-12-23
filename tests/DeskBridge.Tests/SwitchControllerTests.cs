@@ -184,7 +184,7 @@ public class SwitchControllerTests
     [Fact]
     public void Dragging_against_the_edge_is_reported_once_until_let_go()
     {
-        var log = new List<Point?>();
+        var log = new List<(Point At, Side Side)?>();
         _c.DragAtEdge += log.Add;
         _c.OnButton(1, true);
         _c.OnMove(new(-3, 500)); // not the laptop's edge
@@ -193,7 +193,7 @@ public class SwitchControllerTests
         _c.OnMove(new(-4, -490));
         Assert.False(_c.IsRemote);
         _c.OnButton(1, false);
-        Assert.Equal([new Point(-3, -500), null], log);
+        Assert.Equal([(new Point(-3, -500), Side.Left), null], log);
         _c.OnMove(new(-3, -500));
         Assert.Equal(2, log.Count);
     }

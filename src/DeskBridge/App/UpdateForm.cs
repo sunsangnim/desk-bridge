@@ -10,17 +10,18 @@ public sealed class UpdateForm : StackForm
     /// <param name="install">Downloads and installs, reporting percent. Returns what went wrong, or null when the program is about to restart.</param>
     public UpdateForm(Release release, Func<Action<int>, CancellationToken, Task<string?>> install, Action skip) : base("Desk Bridge 업데이트")
     {
-        AddText("새 버전이 나왔어요", bold: true, size: 15, gap: 4);
+        AddText("새 버전이 나왔어요", bold: true, size: 16, gap: 6);
         AddText($"{AppVersion.Text} → {release.Version}  ·  {release.Size / 1024 / 1024}MB", muted: true);
         var card = AddCard("바뀐 내용");
         var notes = Add(new TextBox
         {
             Text = release.Notes.Length > 0 ? release.Notes : "적힌 내용이 없어요.", Multiline = true, ReadOnly = true, BorderStyle = BorderStyle.None,
-            ScrollBars = ScrollBars.Vertical, Size = new Size(CardWidth, 190), BackColor = Theme.Card, ForeColor = Theme.Text, TabStop = false,
+            ScrollBars = ScrollBars.Vertical, Size = new Size(CardWidth, 156), BackColor = Theme.Card, ForeColor = Theme.Text, TabStop = true,
             AccessibleName = "바뀐 내용",
         }, card);
+        notes.Select(0, 0);
         Theme.ApplyScrollBars(notes);
-        var status = AddText("업데이트하면 잠깐 꺼졌다가 다시 켜져요. 노트북도 연결되면 따라서 업데이트돼요.", muted: true);
+        var status = AddText("업데이트하면 잠깐 꺼졌다가 다시 켜져요.\n노트북도 연결되면 따라서 업데이트돼요.", muted: true, size: 9.5f);
 
         FlatButton update = null!, later = null!, never = null!;
         update = AddButton(null, "지금 업데이트", async () =>
@@ -36,12 +37,24 @@ public sealed class UpdateForm : StackForm
             later.Text = "나중에";
             update.Enabled = never.Enabled = true;
         }, primary: true);
-        later = AddButton(null, "나중에", Close);
-        never = AddButton(null, "이 버전 건너뛰기", () =>
+        var actions = Add(new FlowLayoutPanel
+        {
+            Size = new Size(ContentWidth, 42), WrapContents = false,
+        });
+        later = new FlatButton(Theme, "나중에");
+        later.Click += (_, _) => Close();
+        never = new FlatButton(Theme, "이 버전 건너뛰기");
+        never.Click += (_, _) =>
         {
             skip();
             Close();
-        });
+        };
+        foreach (var button in new[] { later, never })
+        {
+            button.Width = (ContentWidth - 10) / 2;
+            button.Margin = new Padding(0, 0, button == later ? 10 : 0, 0);
+            actions.Controls.Add(button);
+        }
         AcceptButton = update;
         Finish();
     }

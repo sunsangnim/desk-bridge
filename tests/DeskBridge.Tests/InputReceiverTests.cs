@@ -79,7 +79,7 @@ public class InputReceiverTests
     [Fact]
     public void Dragging_against_the_edge_is_reported_once_until_let_go()
     {
-        var log = new List<Point?>();
+        var log = new List<(Point At, Side Side)?>();
         _r.DragAtEdge += log.Add;
         _r.Handle(new Enter(1, Side.Right, 0.5f));
         _r.Handle(new MouseButton(1, true));
@@ -88,7 +88,8 @@ public class InputReceiverTests
         Assert.True(_r.IsActive);
         _r.Handle(new MouseButton(1, false));
         Assert.Equal(2, log.Count);
-        Assert.Equal(2559, log[0]!.Value.X);
+        Assert.Equal(2559, log[0]!.Value.At.X);
+        Assert.Equal(Side.Right, log[0]!.Value.Side);
         Assert.Null(log[1]);
     }
 }

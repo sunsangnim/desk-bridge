@@ -35,7 +35,7 @@ abstract class TrayApp : ApplicationContext
     int _copies; // tells a finished scan whether something else was copied meanwhile
     uint _clipboardAtStart;
     bool _announcedFiles;
-    readonly Icon _on = DrawIcon(Color.FromArgb(0, 150, 90)), _off = DrawIcon(Color.Gray);
+    readonly Icon _on = DrawIcon(Color.FromArgb(0, 162, 147)), _off = DrawIcon(Color.SlateGray);
 
     protected TrayApp(Settings settings, X509Certificate2 identity)
     {
@@ -49,6 +49,11 @@ abstract class TrayApp : ApplicationContext
             paths => Ui.BeginInvoke(() => Notify($"다운로드 폴더에 받았어요: {Path.GetFileName(paths[0])}{(paths.Length > 1 ? $" 외 {paths.Length - 1}개" : "")}")),
             problem => Ui.BeginInvoke(() => Notify(problem)));
         _ = Task.Run(() => FileReceiver.CleanUp(Program.ReceivedFolder, TimeSpan.FromDays(1)));
+        Menu.Font = new Font("맑은 고딕", 10);
+        Menu.ItemAdded += (_, e) =>
+        {
+            if (e.Item is ToolStripMenuItem item) item.Padding = new Padding(4, 6, 8, 6);
+        };
         Menu.Renderer = new ThemedMenuRenderer(Theme.Current);
         Menu.Opening += (_, _) => Menu.Renderer = new ThemedMenuRenderer(Theme.Current);
         Menu.Items.Add(_status);
@@ -112,10 +117,10 @@ abstract class TrayApp : ApplicationContext
     }
 
     /// <summary>Call from any thread when something is dragged against the edge, and with null when it is let go.</summary>
-    protected void OnDragAtEdge(Point? at) => Ui.BeginInvoke(() =>
+    protected void OnDragAtEdge((Point At, Side Side)? at) => Ui.BeginInvoke(() =>
     {
         if (at is not { } point) _dropZone.Finish();
-        else if (Current is { PeerTakesDrops: true }) _dropZone.Offer(point);
+        else if (Current is { PeerTakesDrops: true }) _dropZone.Offer(point.At, point.Side);
     });
 
     void SendDropped(string[] paths) => Task.Run(() =>
@@ -207,11 +212,10 @@ abstract class TrayApp : ApplicationContext
     {
         using var bitmap = new Bitmap(32, 32);
         using (var g = Graphics.FromImage(bitmap))
-        using (var brush = new SolidBrush(color))
         {
-            g.FillRectangle(brush, 1, 8, 13, 13);  // laptop
-            g.FillRectangle(brush, 18, 4, 13, 21); // monitor
-            g.FillRectangle(brush, 12, 13, 8, 3);  // bridge
+            Draw.Fill(g, new(1, 4, 21, 17), 4, color, Color.White, 1.5f);
+            Draw.Fill(g, new(13, 12, 18, 14), 3, color, Color.White, 2);
+            Draw.Fill(g, new(10, 27, 22, 3), 1.5f, Color.White);
         }
         return Icon.FromHandle(bitmap.GetHicon());
     }

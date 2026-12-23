@@ -13,7 +13,7 @@ public sealed class SettingsForm : StackForm
         _header = AddHeader();
 
         var place = AddCard("노트북 위치");
-        _picker = Add(new LayoutPicker(Theme) { Size = new Size(CardWidth, 260) }, place);
+        _picker = Add(new LayoutPicker(Theme) { Size = new Size(CardWidth, 222) }, place);
         _picker.Moved += laptop =>
         {
             (settings.LaptopX, settings.LaptopY) = (laptop.X, laptop.Y);
@@ -40,8 +40,15 @@ public sealed class SettingsForm : StackForm
         });
 
         AddButton(null, "다른 노트북 등록", pair);
-        AddText($"Ctrl+Alt+Home을 누르면 언제든 컴퓨터로 돌아와요.  ·  버전 {AppVersion.Text}", muted: true);
+        AddText($"Ctrl+Alt+Home을 누르면 언제든 컴퓨터로 돌아와요.  ·  버전 {AppVersion.Text}", muted: true, size: 9.5f);
         Finish();
+    }
+
+    protected override void OnLoad(EventArgs e)
+    {
+        base.OnLoad(e);
+        int excess = Height - Screen.FromControl(this).WorkingArea.Height + LogicalToDeviceUnits(16);
+        if (excess > 0) _picker.Height = Math.Max(LogicalToDeviceUnits(140), _picker.Height - excess);
     }
 
     public void ShowLayout(Rectangle[] screens, int primary, Rectangle laptop) => _picker.SetLayout(screens, primary, laptop);
